@@ -103,6 +103,11 @@ integrations/
     compact.yaml             Field compaction specs (read tools)
     tools.go                 1Password tool definitions and dispatch maps (9 tools)
     handlers.go              Vaults, item list/get/create/update/archive/delete with redaction, secret references
+  grafana/
+    grafana.go               Grafana integration adapter (core, HTTP error handling, FieldCompactionIntegration)
+    compact.yaml             Field compaction specs (read tools)
+    tools.go                 Grafana tool definitions and dispatch map (7 tools)
+    handlers.go              Dashboards (search, get, save/import), folders, data sources, queries, health
   groupme/
     groupme.go               GroupMe integration adapter (core, HTTP envelope handling, FieldCompactionIntegration)
     compact.yaml             Field compaction specs (read tools)
