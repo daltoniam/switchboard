@@ -146,7 +146,9 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 				assert.Contains(t, args, "--skip=publish", "the dry run must not publish")
 			} else {
 				for _, a := range args {
-					assert.False(t, a == "--snapshot" || strings.HasPrefix(a, "--skip"), "the release must publish every artifact, got %q", a)
+					// --snapshot, --auto-snapshot and --skip, bare or with =value.
+					publishes := !strings.HasPrefix(a, "--snapshot") && !strings.HasPrefix(a, "--auto-snapshot") && !strings.HasPrefix(a, "--skip")
+					assert.True(t, publishes, "the release must publish every artifact, got %q", a)
 				}
 			}
 		})
@@ -233,7 +235,8 @@ func callWords(call *syntax.CallExpr) []string {
 
 // shellCalls parses a shell script and returns the words of each command
 // matching match, split into commands that always run (plain top-level
-// commands, not backgrounded or negated, before any top-level exit) and
+// commands, not backgrounded or negated, before any top-level exit, return
+// or exec of another command) and
 // all other matches (inside if, loops, functions, subshells, && or ||
 // lists, or after exit).
 func shellCalls(t *testing.T, script string, match func([]string) bool) (always, other [][]string) {
@@ -253,7 +256,8 @@ func shellCalls(t *testing.T, script string, match func([]string) bool) (always,
 			always = append(always, w)
 			top[call] = true
 		}
-		if w[0] == "exit" {
+		// exit and return end the script; exec with a command replaces it.
+		if w[0] == "exit" || w[0] == "return" || (w[0] == "exec" && len(w) > 1) {
 			reachable = false
 		}
 	}
@@ -376,6 +380,7 @@ func TestParseWorkflowShell(t *testing.T) {
 		{"after &&", "false && " + dry, "", nil, 1, 0},
 		{"in background", dry + " &", "", nil, 1, 0},
 		{"after exit", "exit 0\n" + dry, "", nil, 1, 0},
+		{"after exec", "exec true\n" + dry, "", nil, 1, 0},
 		{"step with if condition", dry, "github.event_name == 'never'", nil, 1, 0},
 		{"quoted flags are decoded", "bash scripts/goreleaser-cross.sh release '--snapshot' \"--skip=publish\"", "", [][]string{{"--snapshot", "--skip=publish"}}, 0, 0},
 		{"escaped flags are dynamic", "bash scripts/goreleaser-cross.sh release --snap\\shot \"--s\\kip=publish\"", "", [][]string{{dynamicWord, dynamicWord}}, 0, 0},
