@@ -119,14 +119,8 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 		})
 		require.Len(t, runs, 1, "the script must end in one top-level `exec docker run`")
 		pinned := regexp.MustCompile(`^ghcr\.io/goreleaser/goreleaser-cross:v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$`)
-		var images []string
-		for _, w := range runs[0] {
-			if strings.Contains(w, "goreleaser-cross") {
-				images = append(images, w)
-			}
-		}
-		require.Len(t, images, 1, "docker run must name the goreleaser-cross image as a literal argument")
-		assert.Regexp(t, pinned, images[0], "the goreleaser-cross image must be pinned to a version tag")
+		image := dockerRunImage(runs[0][3:])
+		assert.Regexp(t, pinned, image, "docker run's image must be goreleaser-cross pinned to a version tag")
 	})
 
 	tests := []struct {
@@ -159,24 +153,65 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 	}
 }
 
-// dynamicWord stands for a shell word whose value depends on expansion
-// ($VAR, $(cmd), globs), so it can't be checked statically.
+// dockerRunImage returns the image operand of `docker run` given the words
+// after `run`: the first plain word that is not an option or an option's
+// value. Expanded words (the script's "${args[@]}" option list) are skipped.
+func dockerRunImage(words []string) string {
+	takesValue := map[string]bool{"-v": true, "--volume": true, "-w": true, "--workdir": true, "-e": true, "--env": true, "--name": true, "--entrypoint": true, "--platform": true, "-u": true, "--user": true, "--network": true}
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case w == dynamicWord:
+		case takesValue[w]:
+			i++
+		case strings.HasPrefix(w, "-"):
+		default:
+			return w
+		}
+	}
+	return ""
+}
+
+func TestDockerRunImage(t *testing.T) {
+	tests := []struct {
+		name  string
+		words []string
+		want  string
+	}{
+		{"after expanded options", []string{dynamicWord, "img:v1", dynamicWord}, "img:v1"},
+		{"command after image", []string{"alpine", "echo", "img:v1"}, "alpine"},
+		{"option values skipped", []string{"--rm", "-v", "a:b", "-w", "/src", "img:v1"}, "img:v1"},
+		{"no image", []string{"--rm"}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, dockerRunImage(tc.words))
+		})
+	}
+}
+
+// dynamicWord stands for a shell word whose value can't be read statically:
+// it has an expansion ($VAR, $(cmd)) or a backslash escape.
 const dynamicWord = "<dynamic>"
 
 // staticWord returns a word's value after quote removal: plain, '...' and
-// "..." parts without expansions. Anything else is dynamicWord.
+// "..." parts without expansions or backslashes. Anything else is
+// dynamicWord.
 func staticWord(w *syntax.Word) string {
 	var b strings.Builder
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
+			if strings.Contains(p.Value, "\\") {
+				return dynamicWord
+			}
 			b.WriteString(p.Value)
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
 			for _, inner := range p.Parts {
 				lit, ok := inner.(*syntax.Lit)
-				if !ok {
+				if !ok || strings.Contains(lit.Value, "\\") {
 					return dynamicWord
 				}
 				b.WriteString(lit.Value)
@@ -343,6 +378,7 @@ func TestParseWorkflowShell(t *testing.T) {
 		{"after exit", "exit 0\n" + dry, "", nil, 1, 0},
 		{"step with if condition", dry, "github.event_name == 'never'", nil, 1, 0},
 		{"quoted flags are decoded", "bash scripts/goreleaser-cross.sh release '--snapshot' \"--skip=publish\"", "", [][]string{{"--snapshot", "--skip=publish"}}, 0, 0},
+		{"escaped flags are dynamic", "bash scripts/goreleaser-cross.sh release --snap\\shot \"--s\\kip=publish\"", "", [][]string{{dynamicWord, dynamicWord}}, 0, 0},
 		{"expanded flags are dynamic", "bash scripts/goreleaser-cross.sh release $FLAGS \"$X\"", "", [][]string{{dynamicWord, dynamicWord}}, 0, 0},
 	}
 	for _, tc := range tests {
