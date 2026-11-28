@@ -111,10 +111,23 @@ func TestGoreleaserCgoTargets(t *testing.T) {
 // the pull request dry run on the same goreleaser-cross toolchain, so a
 // passing dry run proves the release build.
 func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
-	script, err := os.ReadFile("scripts/goreleaser-cross.sh")
-	require.NoError(t, err)
-	image := regexp.MustCompile(`ghcr\.io/goreleaser/goreleaser-cross:v[0-9][0-9A-Za-z.\-]*`).Find(script)
-	require.NotNil(t, image, "scripts/goreleaser-cross.sh must pin a goreleaser-cross image tag")
+	t.Run("scripts/goreleaser-cross.sh", func(t *testing.T) {
+		data, err := os.ReadFile("scripts/goreleaser-cross.sh")
+		require.NoError(t, err)
+		runs := alwaysRunCalls(t, string(data), func(w []string) bool {
+			return len(w) >= 3 && w[0] == "exec" && w[1] == "docker" && w[2] == "run"
+		})
+		require.Len(t, runs, 1, "the script must end in one top-level `exec docker run`")
+		pinned := regexp.MustCompile(`^ghcr\.io/goreleaser/goreleaser-cross:v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$`)
+		var images []string
+		for _, w := range runs[0] {
+			if strings.Contains(w, "goreleaser-cross") {
+				images = append(images, w)
+			}
+		}
+		require.Len(t, images, 1, "docker run must name the goreleaser-cross image as a literal argument")
+		assert.Regexp(t, pinned, images[0], "the goreleaser-cross image must be pinned to a version tag")
+	})
 
 	tests := []struct {
 		workflow string
@@ -133,6 +146,7 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 			assert.Empty(t, wf.conditional, "%s must run the release as a plain top-level command of an unconditional step", tc.workflow)
 			require.Len(t, wf.releases, 1, "%s must run `scripts/goreleaser-cross.sh release` exactly once", tc.workflow)
 			args := wf.releases[0]
+			assert.NotContains(t, args, dynamicWord, "release arguments must be plain or quoted literals")
 			if tc.snapshot {
 				assert.Contains(t, args, "--snapshot", "the dry run must not publish")
 				assert.Contains(t, args, "--skip=publish", "the dry run must not publish")
@@ -145,6 +159,94 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 	}
 }
 
+// dynamicWord stands for a shell word whose value depends on expansion
+// ($VAR, $(cmd), globs), so it can't be checked statically.
+const dynamicWord = "<dynamic>"
+
+// staticWord returns a word's value after quote removal: plain, '...' and
+// "..." parts without expansions. Anything else is dynamicWord.
+func staticWord(w *syntax.Word) string {
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok {
+					return dynamicWord
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return dynamicWord
+		}
+	}
+	return b.String()
+}
+
+func callWords(call *syntax.CallExpr) []string {
+	out := make([]string, len(call.Args))
+	for i, w := range call.Args {
+		out[i] = staticWord(w)
+	}
+	return out
+}
+
+// shellCalls parses a shell script and returns the words of each command
+// matching match, split into commands that always run (plain top-level
+// commands, not backgrounded or negated, before any top-level exit) and
+// all other matches (inside if, loops, functions, subshells, && or ||
+// lists, or after exit).
+func shellCalls(t *testing.T, script string, match func([]string) bool) (always, other [][]string) {
+	t.Helper()
+	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
+	require.NoError(t, err, "parse shell script")
+
+	top := map[*syntax.CallExpr]bool{}
+	reachable := true
+	for _, stmt := range file.Stmts {
+		call, ok := stmt.Cmd.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			continue
+		}
+		w := callWords(call)
+		if reachable && !stmt.Background && !stmt.Coprocess && !stmt.Negated && match(w) {
+			always = append(always, w)
+			top[call] = true
+		}
+		if w[0] == "exit" {
+			reachable = false
+		}
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 && !top[call] {
+			if w := callWords(call); match(w) {
+				other = append(other, w)
+			}
+		}
+		return true
+	})
+	return always, other
+}
+
+// alwaysRunCalls returns the matching commands of a script that always run
+// and fails the test if a matching command might not run.
+func alwaysRunCalls(t *testing.T, script string, match func([]string) bool) [][]string {
+	t.Helper()
+	always, other := shellCalls(t, script, match)
+	assert.Empty(t, other, "matching commands must be plain top-level commands that always run")
+	return always
+}
+
+func isRelease(w []string) bool {
+	args, ok := crossScriptArgs(w)
+	return ok && len(args) > 0 && args[0] == "release"
+}
+
 type workflowShell struct {
 	uses []string
 	// releases holds the arguments after `scripts/goreleaser-cross.sh
@@ -154,8 +256,8 @@ type workflowShell struct {
 	// conditional holds release runs that might not execute: inside an
 	// if, loop, function, subshell, && or || list, in the background,
 	// after exit, or in a step or job with an `if:` condition.
-	conditional    []string
-	hostGoreleaser []string // goreleaser run directly on the runner
+	conditional    [][]string
+	hostGoreleaser [][]string // goreleaser run directly on the runner
 }
 
 // parseWorkflowShell parses every step's `run` script with a real shell
@@ -177,24 +279,6 @@ func parseWorkflowShell(t *testing.T, path string) workflowShell {
 	}
 	require.NoError(t, yaml.Unmarshal(data, &wf))
 
-	words := func(call *syntax.CallExpr) []string {
-		out := make([]string, len(call.Args))
-		for i, w := range call.Args {
-			out[i] = w.Lit() // "" when the word is not a plain literal
-		}
-		return out
-	}
-	releaseArgs := func(call *syntax.CallExpr) ([]string, bool) {
-		if len(call.Args) == 0 {
-			return nil, false
-		}
-		args, ok := crossScriptArgs(words(call))
-		if !ok || len(args) == 0 || args[0] != "release" {
-			return nil, false
-		}
-		return args[1:], true
-	}
-
 	var out workflowShell
 	for _, job := range wf.Jobs {
 		for _, step := range job.Steps {
@@ -204,39 +288,18 @@ func parseWorkflowShell(t *testing.T, path string) workflowShell {
 			if step.Run == "" {
 				continue
 			}
-			file, err := syntax.NewParser().Parse(strings.NewReader(step.Run), path)
-			require.NoError(t, err, "%s: parse run script", path)
-
-			always := map[*syntax.CallExpr]bool{}
-			reachable := job.If == "" && step.If == ""
-			for _, stmt := range file.Stmts {
-				call, ok := stmt.Cmd.(*syntax.CallExpr)
-				if !ok || len(call.Args) == 0 {
+			always, other := shellCalls(t, step.Run, isRelease)
+			out.conditional = append(out.conditional, other...)
+			for _, w := range always {
+				if job.If != "" || step.If != "" {
+					out.conditional = append(out.conditional, w)
 					continue
 				}
-				if args, ok := releaseArgs(call); ok && reachable && !stmt.Background && !stmt.Coprocess && !stmt.Negated {
-					out.releases = append(out.releases, args)
-					always[call] = true
-				}
-				if words(call)[0] == "exit" {
-					reachable = false
-				}
+				args, _ := crossScriptArgs(w)
+				out.releases = append(out.releases, args[1:])
 			}
-
-			syntax.Walk(file, func(node syntax.Node) bool {
-				call, ok := node.(*syntax.CallExpr)
-				if !ok || len(call.Args) == 0 {
-					return true
-				}
-				w := words(call)
-				if w[0] == "goreleaser" {
-					out.hostGoreleaser = append(out.hostGoreleaser, strings.Join(w, " "))
-				}
-				if _, ok := releaseArgs(call); ok && !always[call] {
-					out.conditional = append(out.conditional, strings.Join(w, " "))
-				}
-				return true
-			})
+			a, o := shellCalls(t, step.Run, func(w []string) bool { return w[0] == "goreleaser" })
+			out.hostGoreleaser = append(append(out.hostGoreleaser, a...), o...)
 		}
 	}
 	return out
@@ -279,6 +342,8 @@ func TestParseWorkflowShell(t *testing.T) {
 		{"in background", dry + " &", "", nil, 1, 0},
 		{"after exit", "exit 0\n" + dry, "", nil, 1, 0},
 		{"step with if condition", dry, "github.event_name == 'never'", nil, 1, 0},
+		{"quoted flags are decoded", "bash scripts/goreleaser-cross.sh release '--snapshot' \"--skip=publish\"", "", [][]string{{"--snapshot", "--skip=publish"}}, 0, 0},
+		{"expanded flags are dynamic", "bash scripts/goreleaser-cross.sh release $FLAGS \"$X\"", "", [][]string{{dynamicWord, dynamicWord}}, 0, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

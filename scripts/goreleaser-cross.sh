@@ -16,9 +16,6 @@
 #                              useful on a linux host
 set -euo pipefail
 
-# Go 1.27 line; GOTOOLCHAIN=auto fetches the exact go.mod toolchain.
-IMAGE="ghcr.io/goreleaser/goreleaser-cross:v1.27.3-4"
-
 root="$(git rev-parse --show-toplevel)"
 # A git worktree keeps its objects in the main checkout; mount that too so
 # goreleaser can read tags and commits.
@@ -44,4 +41,7 @@ if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   args+=(-e GITHUB_TOKEN)
 fi
 
-exec docker run "${args[@]}" "$IMAGE" "$@"
+# The image is pinned here, on the command that runs it (the release config
+# test checks this line). Go 1.27 line; GOTOOLCHAIN=auto fetches the exact
+# go.mod toolchain.
+exec docker run "${args[@]}" ghcr.io/goreleaser/goreleaser-cross:v1.27.3-4 "$@"
