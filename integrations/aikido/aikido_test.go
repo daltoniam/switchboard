@@ -258,12 +258,18 @@ func TestToken_RefreshedBeforeExpiry(t *testing.T) {
 	a := configured(t, f)
 	clock := time.Now()
 	a.now = func() time.Time { return clock }
-	_, err := a.Execute(t.Context(), "aikido_get_workspace", nil)
-	require.NoError(t, err)
-	clock = clock.Add(time.Hour - 30*time.Second)
-	_, err = a.Execute(t.Context(), "aikido_get_workspace", nil)
-	require.NoError(t, err)
+	for _, advance := range []time.Duration{0, time.Hour - 30*time.Second} {
+		clock = clock.Add(advance)
+		result, err := a.Execute(t.Context(), "aikido_get_workspace", nil)
+		require.NoError(t, err)
+		require.False(t, result.IsError, result.Data)
+	}
 	assert.EqualValues(t, 2, f.tokens.Load(), "a token within the refresh margin is replaced")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	require.Len(t, f.requests, 2)
+	assert.Equal(t, "Bearer tok-1", f.requests[0].auth)
+	assert.Equal(t, "Bearer tok-2", f.requests[1].auth, "the call after the refresh sends the new token")
 }
 
 func TestToken_RevokedTokenRetriedOnce(t *testing.T) {
