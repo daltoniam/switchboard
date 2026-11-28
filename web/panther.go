@@ -177,11 +177,18 @@ func (w *WebServer) handlePantherAPITokenSave(rw http.ResponseWriter, r *http.Re
 	result := "Configuration saved"
 	integration, registered := w.services.Registry.Get("panther")
 	configured := false
-	if registered && enabled {
+	switch {
+	case registered && enabled:
 		if err := mcp.ConfigureIntegration(r.Context(), integration, next); err != nil {
 			result = "Configuration saved, but the API token was rejected: " + err.Error()
 		} else {
 			configured = true
+		}
+	case registered:
+		// A disabled save must not leave the adapter holding the replaced
+		// sign-in session or token.
+		if closer, ok := integration.(io.Closer); ok {
+			_ = closer.Close()
 		}
 	}
 	w.configMu.Unlock()

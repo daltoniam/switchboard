@@ -413,3 +413,28 @@ func TestPantherHealthIgnoresSupersededChecks(t *testing.T) {
 		})
 	}
 }
+
+// closeCounter is a registered adapter that counts Close calls.
+type closeCounter struct {
+	mockIntegration
+	closes int
+}
+
+func (c *closeCounter) Close() error {
+	c.closes++
+	return nil
+}
+
+func TestPantherAPITokenSave_DisabledClosesAdapter(t *testing.T) {
+	ws, reg, cfg := setupTestWeb()
+	adapter := &closeCounter{mockIntegration: mockIntegration{name: "panther"}}
+	reg.integrations["panther"] = adapter
+	cfg.cfg.Integrations["panther"] = &mcp.IntegrationConfig{Enabled: true, Credentials: mcp.Credentials{"instance_url": "https://acme.runpanther.net", "mcp_access_token": "oauth-token"}}
+	rr := postPantherForm(ws, "/integrations/panther/api-token", url.Values{"cred_instance_url": {"https://other.runpanther.net"}, "cred_api_token": {"new-token"}}, nil)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	saved := cfg.cfg.Integrations["panther"]
+	assert.False(t, saved.Enabled)
+	assert.Equal(t, "new-token", saved.Credentials["api_token"])
+	assert.Equal(t, 1, adapter.closes, "the replaced sign-in session is ended")
+	assert.Nil(t, adapter.lastCreds, "a disabled save does not configure the adapter")
+}

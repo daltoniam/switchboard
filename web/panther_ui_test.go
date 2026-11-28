@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestUIPanther(t *testing.T) {
 	require.NoError(t, card.Click())
 	require.NoError(t, page.WaitForURL(app.URL+"/integrations/panther/setup"))
 	uiText(t, page.Locator("h1"), "Panther Setup")
-	uiText(t, page.Locator(".badge").First(), "Not Connected")
+	uiExactText(t, page.Locator(".badge").First(), "Not Connected")
 	uiText(t, page.Locator("#panther-api-token"), "Option 2: API token")
 	uiText(t, page.Locator("body"), "Settings → Developer Tools → API Tokens")
 	inputs, err := page.Locator("main input:not([type=hidden])").Count()
@@ -132,7 +133,7 @@ func TestUIPanther(t *testing.T) {
 	// One Save Configuration stores the instance typed above with the token.
 	require.NoError(t, page.Locator("#cred_instance_url").Fill(api.URL+"/public/graphql"))
 	uiPantherSaveAPIToken(t, page, "wrong-fixture-token")
-	uiText(t, page.Locator(".badge").First(), "Connection Error")
+	uiExactText(t, page.Locator(".badge").First(), "Connection Error")
 	uiText(t, page.Locator(".flash-success"), "Panther did not accept the API token")
 	uiText(t, page.Locator("#panther-mode"), "API token")
 	value, err := page.Locator("#cred_instance_url").InputValue()
@@ -143,7 +144,7 @@ func TestUIPanther(t *testing.T) {
 	require.NoError(t, page.Locator("#cred_api_token").Fill("fixture-api-token"))
 	require.NoError(t, page.Locator("#cred_api_token").Press("Enter"))
 	uiText(t, page.Locator(".flash-success"), "Configuration saved")
-	uiText(t, page.Locator(".badge").First(), "Connected")
+	uiExactText(t, page.Locator(".badge").First(), "Connected")
 	content, err := page.Content()
 	require.NoError(t, err)
 	require.NotContains(t, content, "fixture-api-token", "the saved token is never rendered")
@@ -155,7 +156,7 @@ func TestUIPanther(t *testing.T) {
 	require.Equal(t, "fixture-api-token", saved.Credentials["api_token"])
 	require.Equal(t, api.URL, saved.Credentials["instance_url"])
 	uiNavigate(t, page, app.URL+"/integrations")
-	uiText(t, page.Locator(`a.integration-card[href="/integrations/panther"]`), "Connected")
+	uiExactText(t, page.Locator(`a.integration-card[href="/integrations/panther"] .badge`).Last(), "Connected")
 	uiPantherAPIRead(t, app)
 	uiNavigate(t, page, app.URL+"/integrations/panther/setup")
 	uiCapture(t, page, "panther-api-token-desktop")
@@ -173,7 +174,7 @@ func TestUIPanther(t *testing.T) {
 	uiNavigate(t, page, app.URL+"/integrations/panther/setup")
 	uiPantherSaveInstance(t, page, remote.server.URL)
 	uiText(t, page.Locator(".flash-success"), "Instance URL saved")
-	uiText(t, page.Locator(".badge").First(), "Not Connected")
+	uiExactText(t, page.Locator(".badge").First(), "Not Connected")
 	saved = uiPantherSaved(t, app)
 	require.Empty(t, saved.Credentials["api_token"], "a token for the old instance is cleared")
 
@@ -198,7 +199,7 @@ func TestUIPanther(t *testing.T) {
 
 	uiPantherRecheck(t, page, app, "Connected")
 	uiNavigate(t, page, app.URL+"/integrations/panther/setup")
-	uiText(t, page.Locator(".badge").First(), "Connected")
+	uiExactText(t, page.Locator(".badge").First(), "Connected")
 	uiText(t, page.Locator("#panther-mode"), "Sign in with Panther")
 	uiText(t, page.Locator("#panther-oauth-start"), "Re-authorize with Panther")
 	require.Contains(t, uiPantherSearch(t, app), "panther_list_alerts")
@@ -219,9 +220,19 @@ func TestUIPanther(t *testing.T) {
 	uiPantherWrite(t, app, saved)
 	app.start()
 	uiNavigate(t, page, app.URL+"/integrations/panther/setup")
-	uiText(t, page.Locator(".badge").First(), "Disabled")
+	uiExactText(t, page.Locator(".badge").First(), "Disabled")
 	require.Empty(t, uiPantherSearch(t, app))
 	uiCapture(t, page, "panther-disabled-desktop")
+}
+
+// uiExactText waits for locator's whole text to equal want, so a status
+// such as "Connected" is not satisfied by "Not Connected".
+func uiExactText(t *testing.T, locator playwright.Locator, want string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		text, err := locator.TextContent()
+		return err == nil && strings.TrimSpace(text) == want
+	}, 10*time.Second, 100*time.Millisecond, "expected exact UI text %q", want)
 }
 
 func uiPantherSaveInstance(t *testing.T, page playwright.Page, instance string) {
@@ -247,7 +258,7 @@ func uiPantherRecheck(t *testing.T, page playwright.Page, app *uiApp, want strin
 	t.Helper()
 	uiNavigate(t, page, app.URL+"/integrations")
 	require.NoError(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Re-check all"}).Click())
-	uiText(t, page.Locator(`a.integration-card[href="/integrations/panther"]`), want)
+	uiExactText(t, page.Locator(`a.integration-card[href="/integrations/panther"] .badge`).Last(), want)
 }
 
 func uiPantherSaved(t *testing.T, app *uiApp) *mcp.IntegrationConfig {
