@@ -130,6 +130,7 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 				assert.NotContains(t, uses, "goreleaser/goreleaser-action", "%s must not build with the host toolchain, which has no macOS SDK", tc.workflow)
 			}
 			assert.Empty(t, wf.hostGoreleaser, "%s must not run goreleaser with the host toolchain, which has no macOS SDK", tc.workflow)
+			assert.Empty(t, wf.conditional, "%s must run the release as a plain top-level command of an unconditional step", tc.workflow)
 			require.Len(t, wf.releases, 1, "%s must run `scripts/goreleaser-cross.sh release` exactly once", tc.workflow)
 			args := wf.releases[0]
 			if tc.snapshot {
@@ -145,27 +146,54 @@ func TestReleaseWorkflowsShareCrossImage(t *testing.T) {
 }
 
 type workflowShell struct {
-	uses           []string
-	releases       [][]string // arguments after `scripts/goreleaser-cross.sh release`
-	hostGoreleaser []string   // goreleaser run directly on the runner
+	uses []string
+	// releases holds the arguments after `scripts/goreleaser-cross.sh
+	// release` for each run that always executes: a plain top-level command
+	// of an unconditional step, before any top-level exit.
+	releases [][]string
+	// conditional holds release runs that might not execute: inside an
+	// if, loop, function, subshell, && or || list, in the background,
+	// after exit, or in a step or job with an `if:` condition.
+	conditional    []string
+	hostGoreleaser []string // goreleaser run directly on the runner
 }
 
 // parseWorkflowShell parses every step's `run` script with a real shell
-// parser and collects the commands that actually execute, so comments,
-// echoed text and chained commands are told apart from real invocations.
+// parser, so comments and echoed text are told apart from commands, and
+// sorts release runs into ones that always execute and ones that might not.
 func parseWorkflowShell(t *testing.T, path string) workflowShell {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var wf struct {
 		Jobs map[string]struct {
+			If    string `yaml:"if"`
 			Steps []struct {
+				If   string `yaml:"if"`
 				Uses string `yaml:"uses"`
 				Run  string `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
 	require.NoError(t, yaml.Unmarshal(data, &wf))
+
+	words := func(call *syntax.CallExpr) []string {
+		out := make([]string, len(call.Args))
+		for i, w := range call.Args {
+			out[i] = w.Lit() // "" when the word is not a plain literal
+		}
+		return out
+	}
+	releaseArgs := func(call *syntax.CallExpr) ([]string, bool) {
+		if len(call.Args) == 0 {
+			return nil, false
+		}
+		args, ok := crossScriptArgs(words(call))
+		if !ok || len(args) == 0 || args[0] != "release" {
+			return nil, false
+		}
+		return args[1:], true
+	}
 
 	var out workflowShell
 	for _, job := range wf.Jobs {
@@ -178,20 +206,34 @@ func parseWorkflowShell(t *testing.T, path string) workflowShell {
 			}
 			file, err := syntax.NewParser().Parse(strings.NewReader(step.Run), path)
 			require.NoError(t, err, "%s: parse run script", path)
+
+			always := map[*syntax.CallExpr]bool{}
+			reachable := job.If == "" && step.If == ""
+			for _, stmt := range file.Stmts {
+				call, ok := stmt.Cmd.(*syntax.CallExpr)
+				if !ok || len(call.Args) == 0 {
+					continue
+				}
+				if args, ok := releaseArgs(call); ok && reachable && !stmt.Background && !stmt.Coprocess && !stmt.Negated {
+					out.releases = append(out.releases, args)
+					always[call] = true
+				}
+				if words(call)[0] == "exit" {
+					reachable = false
+				}
+			}
+
 			syntax.Walk(file, func(node syntax.Node) bool {
 				call, ok := node.(*syntax.CallExpr)
 				if !ok || len(call.Args) == 0 {
 					return true
 				}
-				words := make([]string, len(call.Args))
-				for i, w := range call.Args {
-					words[i] = w.Lit() // "" when the word is not a plain literal
+				w := words(call)
+				if w[0] == "goreleaser" {
+					out.hostGoreleaser = append(out.hostGoreleaser, strings.Join(w, " "))
 				}
-				if words[0] == "goreleaser" {
-					out.hostGoreleaser = append(out.hostGoreleaser, strings.Join(words, " "))
-				}
-				if args, ok := crossScriptArgs(words); ok && len(args) > 0 && args[0] == "release" {
-					out.releases = append(out.releases, args[1:])
+				if _, ok := releaseArgs(call); ok && !always[call] {
+					out.conditional = append(out.conditional, strings.Join(w, " "))
 				}
 				return true
 			})
@@ -216,28 +258,41 @@ func crossScriptArgs(words []string) ([]string, bool) {
 }
 
 func TestParseWorkflowShell(t *testing.T) {
+	const dry = "bash scripts/goreleaser-cross.sh release --snapshot --skip=publish"
 	tests := []struct {
-		name     string
-		run      string
-		releases [][]string
-		host     int
+		name        string
+		run         string
+		stepIf      string
+		releases    [][]string
+		conditional int
+		host        int
 	}{
-		{"wrapper with env prefix and continuation", "A=\"$HOME\" \\\n  bash scripts/goreleaser-cross.sh release --snapshot --skip=publish", [][]string{{"--snapshot", "--skip=publish"}}, 0},
-		{"trailing comment is not an argument", "bash scripts/goreleaser-cross.sh release --clean # --snapshot --skip=publish", [][]string{{"--clean"}}, 0},
-		{"commented-out command", "# bash scripts/goreleaser-cross.sh release --snapshot\ngoreleaser release", nil, 1},
-		{"echo is not an invocation", "echo scripts/goreleaser-cross.sh release --snapshot --skip=publish", nil, 0},
-		{"chained invocations both count", "bash scripts/goreleaser-cross.sh release --snapshot --skip=publish; scripts/goreleaser-cross.sh release", [][]string{{"--snapshot", "--skip=publish"}, {}}, 0},
-		{"other subcommand", "bash scripts/goreleaser-cross.sh check", nil, 0},
+		{"wrapper with env prefix and continuation", "A=\"$HOME\" \\\n  " + dry, "", [][]string{{"--snapshot", "--skip=publish"}}, 0, 0},
+		{"trailing comment is not an argument", "bash scripts/goreleaser-cross.sh release --clean # --snapshot --skip=publish", "", [][]string{{"--clean"}}, 0, 0},
+		{"commented-out command", "# " + dry + "\ngoreleaser release", "", nil, 0, 1},
+		{"echo is not an invocation", "echo " + dry, "", nil, 0, 0},
+		{"chained invocations both count", dry + "; scripts/goreleaser-cross.sh release", "", [][]string{{"--snapshot", "--skip=publish"}, {}}, 0, 0},
+		{"other subcommand", "bash scripts/goreleaser-cross.sh check", "", nil, 0, 0},
+		{"inside if", "if false; then " + dry + "; fi", "", nil, 1, 0},
+		{"inside uncalled function", "f() { " + dry + "; }", "", nil, 1, 0},
+		{"after &&", "false && " + dry, "", nil, 1, 0},
+		{"in background", dry + " &", "", nil, 1, 0},
+		{"after exit", "exit 0\n" + dry, "", nil, 1, 0},
+		{"step with if condition", dry, "github.event_name == 'never'", nil, 1, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := dir + "/wf.yml"
-			wf, err := yaml.Marshal(map[string]any{"jobs": map[string]any{"j": map[string]any{"steps": []map[string]string{{"run": tc.run}}}}})
+			step := map[string]string{"run": tc.run}
+			if tc.stepIf != "" {
+				step["if"] = tc.stepIf
+			}
+			wf, err := yaml.Marshal(map[string]any{"jobs": map[string]any{"j": map[string]any{"steps": []map[string]string{step}}}})
 			require.NoError(t, err)
+			path := t.TempDir() + "/wf.yml"
 			require.NoError(t, os.WriteFile(path, wf, 0o600))
 			got := parseWorkflowShell(t, path)
 			assert.Equal(t, tc.releases, got.releases)
+			assert.Len(t, got.conditional, tc.conditional)
 			assert.Len(t, got.hostGoreleaser, tc.host)
 		})
 	}
