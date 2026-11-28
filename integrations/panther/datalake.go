@@ -344,6 +344,10 @@ func queryDataLake(ctx context.Context, c *client, args map[string]any) (*mcp.To
 		case <-ctx.Done():
 			return mcp.ErrResult(fmt.Errorf("panther: stopped waiting for query %s: %w", id, ctx.Err()))
 		case <-pollCtx.Done():
+			// pollCtx also ends when ctx does; a caller's cancellation wins.
+			if ctx.Err() != nil {
+				return mcp.ErrResult(fmt.Errorf("panther: stopped waiting for query %s: %w", id, ctx.Err()))
+			}
 			return queryResult(status)
 		case <-time.After(wait):
 		}
