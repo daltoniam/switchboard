@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	probeTimeout   = 15 * time.Second
-	probeBodyLimit = 4096
+	probeTimeout = 15 * time.Second
+	// probeBodyLimit is far above an initialize result or an error page;
+	// a larger body is reported as truncated rather than parsed.
+	probeBodyLimit = 1 << 20
 	snippetLimit   = 200
 )
 
@@ -62,18 +64,31 @@ func probe(ctx context.Context, httpClient *http.Client, origin, token string) e
 		return fmt.Errorf("metabase: could not reach %s: %w. Check that this machine can reach your Metabase (for example over your VPN or Tailscale) and that the instance URL is right", origin, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit))
-	return classify(origin, resp.StatusCode, resp.Header, body, token != "")
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
+	truncated := len(body) > probeBodyLimit
+	if truncated {
+		body = body[:probeBodyLimit]
+	}
+	return classify(origin, resp.StatusCode, resp.Header, body, truncated, token != "")
 }
 
 // classify maps the MCP endpoint's answer to nil (working, or the expected
 // OAuth challenge before sign-in) or an actionable error.
-func classify(origin string, status int, header http.Header, body []byte, withToken bool) error {
+// truncated means body is only the first probeBodyLimit bytes.
+func classify(origin string, status int, header http.Header, body []byte, truncated, withToken bool) error {
 	text := string(body)
 	challenge := strings.Contains(header.Get("WWW-Authenticate"), "resource_metadata")
-	rpc := isJSONRPC(body)
+	rpc, rpcErr := parseJSONRPC(body)
+	contentType := header.Get("Content-Type")
 	switch {
-	case status >= 200 && status < 300 && (rpc || strings.HasPrefix(header.Get("Content-Type"), "text/event-stream")):
+	case status >= 200 && status < 300 && rpcErr != "":
+		return fmt.Errorf("metabase: Metabase refused to start an MCP session: %s", rpcErr)
+	case status >= 200 && status < 300 && rpc:
+		return nil
+	case status >= 200 && status < 300 && strings.HasPrefix(contentType, "text/event-stream"):
+		return nil
+	case status >= 200 && status < 300 && truncated && strings.HasPrefix(contentType, "application/json"):
+		// Too large to parse, and far larger than any JSON-RPC error.
 		return nil
 	case status == http.StatusForbidden && strings.Contains(text, "MCP server is not enabled"):
 		return ErrMCPDisabled
@@ -103,11 +118,22 @@ func notMetabase(origin string, status int, header http.Header, text string) err
 	return fmt.Errorf("metabase: %s did not answer like Metabase (HTTP %d: %s). Something in front of it, such as a VPN, Tailscale, or an access proxy, may be rejecting this machine. Check that this machine can reach Metabase and that the instance URL is right, or ask your Metabase admin", origin, status, detail)
 }
 
-func isJSONRPC(body []byte) bool {
+// parseJSONRPC reports whether body is a JSON-RPC 2.0 message and, when it
+// is an error response, the error's message.
+func parseJSONRPC(body []byte) (bool, string) {
 	var msg struct {
 		JSONRPC string `json:"jsonrpc"`
+		Error   *struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	return json.Unmarshal(body, &msg) == nil && msg.JSONRPC == "2.0"
+	if json.Unmarshal(body, &msg) != nil || msg.JSONRPC != "2.0" {
+		return false, ""
+	}
+	if msg.Error != nil {
+		return true, snippet(msg.Error.Message)
+	}
+	return true, ""
 }
 
 func rpcMessage(body []byte) string {

@@ -18,10 +18,27 @@ type client struct {
 	client  *http.Client
 }
 
+// maxResponseBytes bounds a REST response held in memory; query results
+// beyond it fail with a clear error instead of exhausting memory.
+var maxResponseBytes = 64 << 20
+
 type handlerFunc func(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error)
 
 func newClient(apiKey, baseURL string) *client {
-	return &client{apiKey: apiKey, baseURL: baseURL, client: &http.Client{}}
+	return &client{apiKey: apiKey, baseURL: baseURL, client: &http.Client{CheckRedirect: sameOriginRedirect}}
+}
+
+// sameOriginRedirect follows a redirect only within the origin, so the API
+// key header is never sent to another host or over a downgraded scheme.
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("metabase: stopped after 10 redirects")
+	}
+	first := via[0].URL
+	if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
+		return fmt.Errorf("metabase: refusing to follow a redirect from %s://%s to %s://%s with the API key; set the Metabase URL to the address Metabase redirects to", first.Scheme, first.Host, req.URL.Scheme, req.URL.Host)
+	}
+	return nil
 }
 
 func (m *client) healthy(ctx context.Context) bool {
@@ -62,9 +79,12 @@ func (m *client) doRequest(ctx context.Context, method, path string, body any) (
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxResponseBytes)+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxResponseBytes {
+		return nil, fmt.Errorf("metabase API response for %s is larger than %d MiB; narrow the query or add a limit", path, maxResponseBytes>>20)
 	}
 	if resp.StatusCode == 429 || resp.StatusCode >= 500 {
 		re := &mcp.RetryableError{StatusCode: resp.StatusCode, Err: fmt.Errorf("metabase API error (%d): %s", resp.StatusCode, string(data))}

@@ -61,6 +61,7 @@ func TestClassify(t *testing.T) {
 		header    http.Header
 		body      string
 		withToken bool
+		truncated bool
 		want      error
 		contains  []string
 	}{
@@ -77,11 +78,13 @@ func TestClassify(t *testing.T) {
 		{name: "SSO redirect", status: 302, header: http.Header{"Location": {"https://sso.example.com/login"}}, contains: []string{"redirected to https://sso.example.com/login"}},
 		{name: "HTML page", status: 200, header: http.Header{"Content-Type": {"text/html"}}, body: "<html>login</html>", contains: []string{"did not answer like Metabase", "HTTP 200"}},
 		{name: "old Metabase", status: 404, header: http.Header{}, body: "Not found.", contains: []string{"/api/metabase-mcp was not found", "API key option"}},
+		{name: "initialize refused with HTTP 200", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unsupported protocol version"}}`, withToken: true, contains: []string{"refused to start an MCP session: Unsupported protocol version"}},
+		{name: "initialize result too large to parse", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{"instructions":"`, truncated: true, withToken: true},
 		{name: "empty error", status: 502, header: http.Header{}, contains: []string{"HTTP 502: Bad Gateway"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := classify(origin, tt.status, tt.header, []byte(tt.body), tt.withToken)
+			err := classify(origin, tt.status, tt.header, []byte(tt.body), tt.truncated, tt.withToken)
 			switch {
 			case tt.want != nil:
 				assert.ErrorIs(t, err, tt.want)

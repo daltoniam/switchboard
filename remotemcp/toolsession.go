@@ -106,35 +106,41 @@ func (s *ToolSession) StartFetch() <-chan struct{} {
 	s.fetching = true
 	done := make(chan struct{})
 	s.fetchDone = done
+	// The generation is taken here, under the lock that schedules the
+	// fetch, so a reset before the goroutine runs still invalidates it.
+	generation := s.toolsGen
 	s.fetches.Add(1)
 	go func() {
 		defer s.fetches.Done()
 		defer close(done)
 		ctx, cancel := context.WithTimeout(s.lifetime, toolFetchTimeout)
 		defer cancel()
-		_ = s.fetchTools(ctx)
+		s.fetchTools(ctx, generation)
 	}()
 	return done
 }
 
-func (s *ToolSession) fetchTools(ctx context.Context) error {
+func (s *ToolSession) listTools(ctx context.Context) ([]mcp.ToolDefinition, error) {
 	lister, ok := s.remote.(ToolLister)
 	if !ok {
-		return fmt.Errorf("remote MCP client cannot list tools")
+		return nil, fmt.Errorf("remote MCP client cannot list tools")
 	}
-	s.mu.Lock()
-	generation := s.toolsGen
-	s.mu.Unlock()
-	listed, err := lister.ListTools(ctx)
+	return lister.ListTools(ctx)
+}
+
+// fetchTools stores the listing for generation, or its failure, unless the
+// list was reset meanwhile.
+func (s *ToolSession) fetchTools(ctx context.Context, generation uint64) {
+	listed, err := s.listTools(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.toolsGen != generation {
-		return err
+		return
 	}
 	s.fetching = false
 	if err != nil {
 		s.fetchFailedAt, s.fetchErr = time.Now(), err
-		return err
+		return
 	}
 	s.tools, s.known, s.fetchErr = slices.Clone(listed), true, nil
 	if s.servedWithout && s.onListed != nil {
@@ -142,7 +148,6 @@ func (s *ToolSession) fetchTools(ctx context.Context) error {
 		// Asynchronous, because reindexing reads the tools again.
 		go s.onListed()
 	}
-	return nil
 }
 
 // Await waits, at most until ctx ends, for the shared background fetch when

@@ -19,10 +19,15 @@ type countingLister struct {
 	err    error
 	tools  []mcp.ToolDefinition
 	closed atomic.Int32
+	// release, when set, holds every ListTools call until it is closed.
+	release chan struct{}
 }
 
 func (c *countingLister) ListTools(context.Context) ([]mcp.ToolDefinition, error) {
 	c.calls.Add(1)
+	if c.release != nil {
+		<-c.release
+	}
 	return c.tools, c.err
 }
 
@@ -32,16 +37,23 @@ func (c *countingLister) Close() error {
 }
 
 func TestToolSession_SharesOneFetch(t *testing.T) {
-	lister := &countingLister{tools: []mcp.ToolDefinition{{Name: "x_search"}}}
+	lister := &countingLister{tools: []mcp.ToolDefinition{{Name: "x_search"}}, release: make(chan struct{})}
 	s := NewToolSession(lister, "https://example.test", nil)
 	var wg sync.WaitGroup
+	var waiting sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
+		waiting.Add(1)
 		go func() {
 			defer wg.Done()
+			// Every caller has joined the fetch, which is still held open.
+			assert.NotNil(t, s.StartFetch())
+			waiting.Done()
 			assert.NoError(t, s.Await(context.Background()))
 		}()
 	}
+	waiting.Wait()
+	close(lister.release)
 	wg.Wait()
 	assert.Equal(t, int32(1), lister.calls.Load())
 	assert.True(t, s.Lists("x_search"))
@@ -84,4 +96,22 @@ func TestToolSession_End(t *testing.T) {
 	assert.True(t, s.Ended())
 	assert.Equal(t, int32(1), lister.closed.Load())
 	assert.Nil(t, s.StartFetch(), "an ended session starts no fetch")
+}
+
+func TestToolSession_ClientWithoutListingFailsClearly(t *testing.T) {
+	s := NewToolSession(struct{ mcp.Integration }{}, "https://example.test", nil)
+	require.ErrorContains(t, s.Await(context.Background()), "cannot list tools")
+	assert.Nil(t, s.StartFetch(), "the failure is recorded, so no fetch stays marked as running")
+}
+
+func TestToolSession_ResetInvalidatesScheduledFetch(t *testing.T) {
+	lister := &countingLister{tools: []mcp.ToolDefinition{{Name: "x_old"}}, release: make(chan struct{})}
+	s := NewToolSession(lister, "https://example.test", nil)
+	first := s.StartFetch()
+	require.NotNil(t, first)
+	s.ResetTools()
+	close(lister.release)
+	<-first
+	_, known := s.Cached()
+	assert.False(t, known, "a fetch scheduled before the reset does not store its list")
 }

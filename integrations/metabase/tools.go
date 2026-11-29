@@ -94,7 +94,7 @@ var nativeTools = []mcp.ToolDefinition{
 	{
 		Name:        mcp.ToolName("metabase_update_card"),
 		Description: "Update a saved question/card (name, description, query, visualization)",
-		Access:      mcp.AccessWrite,
+		Access:      mcp.AccessDestructive,
 		Parameters: map[string]string{
 			"card_id":     "Card ID",
 			"name":        "New name",
@@ -142,7 +142,7 @@ var nativeTools = []mcp.ToolDefinition{
 	{
 		Name:        mcp.ToolName("metabase_update_dashboard"),
 		Description: "Update a dashboard's name, description, or other properties",
-		Access:      mcp.AccessWrite,
+		Access:      mcp.AccessDestructive,
 		Parameters: map[string]string{
 			"dashboard_id": "Dashboard ID",
 			"name":         "New name",
@@ -201,7 +201,7 @@ var nativeTools = []mcp.ToolDefinition{
 	{
 		Name:        mcp.ToolName("metabase_update_collection"),
 		Description: "Update a collection's name, description, or parent",
-		Access:      mcp.AccessWrite,
+		Access:      mcp.AccessDestructive,
 		Parameters: map[string]string{
 			"collection_id": "Collection ID",
 			"name":          "New name",

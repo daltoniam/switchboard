@@ -264,7 +264,7 @@ func uiMetabaseSearch(t *testing.T, app *uiApp, query string) []string {
 // mode; the compacted result keeps the database name.
 func uiMetabaseAPIRead(t *testing.T, app *uiApp) {
 	t.Helper()
-	require.Contains(t, uiMetabaseSearch(t, app, "metabase databases list"), "metabase_list_databases")
+	require.Contains(t, uiMetabaseSearch(t, app, "metabase_list_databases list databases"), "metabase_list_databases")
 	session, ctx := uiPantherSession(t, app)
 	text := uiPantherCall(t, session, ctx, "execute", map[string]any{"tool_name": "metabase_list_databases", "arguments": map[string]any{}})
 	require.Contains(t, text, "Fixture warehouse")
@@ -274,9 +274,10 @@ func uiMetabaseAPIRead(t *testing.T, app *uiApp) {
 // name with a native tool, and runs it against the MCP endpoint.
 func uiMetabaseSignedInRead(t *testing.T, app *uiApp) {
 	t.Helper()
-	names := uiMetabaseSearch(t, app, "metabase search dashboards")
-	require.Contains(t, names, "metabase_search")
-	require.NotContains(t, names, "metabase_list_databases", "native tools are not offered while signed in")
+	require.Contains(t, uiMetabaseSearch(t, app, "metabase search dashboards"), "metabase_search")
+	// A query aimed at the native database list, which API key mode ranks
+	// first, must not find it while signed in.
+	require.NotContains(t, uiMetabaseSearch(t, app, "metabase_list_databases list databases"), "metabase_list_databases", "native tools are not offered while signed in")
 	session, ctx := uiPantherSession(t, app)
 	text := uiPantherCall(t, session, ctx, "execute", map[string]any{"tool_name": "metabase_search", "arguments": map[string]any{"term_queries": []any{"revenue"}}})
 	require.Contains(t, text, "Fixture revenue dashboard")

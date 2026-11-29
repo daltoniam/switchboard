@@ -408,3 +408,25 @@ func TestSignIn_RenewsTokenBeforeExpiry(t *testing.T) {
 	assert.Equal(t, "refresh-2", store.creds[remotemcp.CredKeyRefreshToken])
 	store.mu.Unlock()
 }
+
+func TestDiagnose_SkipsReplacedSession(t *testing.T) {
+	old := newMCPFixture(t)
+	current := newMCPFixture(t)
+	m := signedIn(t, old)
+	stale := m.hosted
+	require.NoError(t, m.Configure(context.Background(), mcp.Credentials{"url": current.server.URL, remotemcp.CredKeyAccessToken: "new-instance-token"}))
+	require.NotSame(t, stale, m.hosted)
+
+	assert.NoError(t, m.diagnose(context.Background(), stale))
+	old.mu.Lock()
+	defer old.mu.Unlock()
+	assert.NotContains(t, old.bearers, "Bearer new-instance-token", "the new instance's token never reaches the old one")
+}
+
+func TestNativeTools_ArchiveCapableUpdatesAreDestructive(t *testing.T) {
+	for _, name := range []mcp.ToolName{"metabase_update_card", "metabase_update_dashboard", "metabase_update_collection", "metabase_delete_card", "metabase_delete_dashboard", "metabase_execute_query"} {
+		tool, ok := findTool(nativeTools, name)
+		require.True(t, ok, name)
+		assert.Equal(t, mcp.AccessDestructive, tool.Access, "%s can archive, delete, or run arbitrary SQL", name)
+	}
+}

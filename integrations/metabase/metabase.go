@@ -257,10 +257,16 @@ func (m *metabase) active() (*client, *remotemcp.ToolSession) {
 // diagnose probes the MCP endpoint with the saved token to explain a
 // failure, such as an admin turning the MCP server off. It returns nil when
 // the endpoint answers normally, so the original failure stands.
+// The token is read only while hosted is still the current session, so a
+// session replaced by a new instance is never probed with the new token.
 func (m *metabase) diagnose(ctx context.Context, hosted *remotemcp.ToolSession) error {
 	m.mu.RLock()
+	current := m.hosted == hosted
 	token := m.creds[remotemcp.CredKeyAccessToken]
 	m.mu.RUnlock()
+	if !current {
+		return nil
+	}
 	return probe(ctx, &http.Client{Timeout: probeTimeout}, hosted.Origin(), token)
 }
 

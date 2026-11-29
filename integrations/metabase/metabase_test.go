@@ -175,3 +175,55 @@ func TestErrResult(t *testing.T) {
 	assert.True(t, result.IsError)
 	assert.Equal(t, "test error", result.Data)
 }
+
+func TestDoRequest_Redirects(t *testing.T) {
+	var leaked []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = append(leaked, r.Header.Get("x-api-key"))
+		w.Write([]byte(`{"elsewhere":true}`))
+	}))
+	defer other.Close()
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/cross":
+			http.Redirect(w, r, other.URL+"/api/user/current", http.StatusFound)
+		case "/api/same":
+			http.Redirect(w, r, ts.URL+"/api/final", http.StatusFound)
+		case "/api/final":
+			assert.Equal(t, "key", r.Header.Get("x-api-key"))
+			w.Write([]byte(`{"final":true}`))
+		}
+	}))
+	defer ts.Close()
+	tests := []struct {
+		name, path, wantErr, wantBody string
+	}{
+		{name: "same origin is followed", path: "/api/same", wantBody: "final"},
+		{name: "another origin is refused", path: "/api/cross", wantErr: "refusing to follow a redirect"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := newClient("key", ts.URL).get(context.Background(), "%s", tt.path)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, string(data), tt.wantBody)
+		})
+	}
+	assert.Empty(t, leaked, "the API key never reaches another origin")
+}
+
+func TestDoRequest_ResponseTooLarge(t *testing.T) {
+	previous := maxResponseBytes
+	maxResponseBytes = 16
+	t.Cleanup(func() { maxResponseBytes = previous })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"data":"more than sixteen bytes"}`))
+	}))
+	defer ts.Close()
+	_, err := newClient("key", ts.URL).get(context.Background(), "/api/dataset")
+	require.ErrorContains(t, err, "is larger than")
+}
