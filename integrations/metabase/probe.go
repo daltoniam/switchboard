@@ -1,6 +1,7 @@
 package metabase
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -64,33 +65,37 @@ func probe(ctx context.Context, httpClient *http.Client, origin, token string) e
 		return fmt.Errorf("metabase: could not reach %s: %w. Check that this machine can reach your Metabase (for example over your VPN or Tailscale) and that the instance URL is right", origin, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
-	truncated := len(body) > probeBodyLimit
-	if truncated {
-		body = body[:probeBodyLimit]
+	var body []byte
+	var truncated bool
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		// The stream may stay open after the response, so it is read only
+		// until the initialize response arrives.
+		body, truncated = readSSEResponse(resp.Body)
+	} else {
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
+		if truncated = len(body) > probeBodyLimit; truncated {
+			body = body[:probeBodyLimit]
+		}
 	}
 	return classify(origin, resp.StatusCode, resp.Header, body, truncated, token != "")
 }
 
 // classify maps the MCP endpoint's answer to nil (working, or the expected
 // OAuth challenge before sign-in) or an actionable error.
-// truncated means body is only the first probeBodyLimit bytes.
+// For an SSE answer, body is the initialize response found in the stream.
+// truncated means probeBodyLimit bytes were read without a complete answer.
 func classify(origin string, status int, header http.Header, body []byte, truncated, withToken bool) error {
 	text := string(body)
 	challenge := strings.Contains(header.Get("WWW-Authenticate"), "resource_metadata")
-	contentType := header.Get("Content-Type")
-	message := body
-	if strings.HasPrefix(contentType, "text/event-stream") {
-		message = sseMessage(body)
-	}
-	rpc, rpcErr := parseJSONRPC(message)
+	rpc := parseJSONRPC(body)
+	response, responseErr := initializeResponse(body)
 	success := status >= 200 && status < 300
 	switch {
 	case success && truncated:
 		return fmt.Errorf("metabase: %s%s answered with more than %d KiB, too much to check as an MCP initialize result", origin, mcpPath, probeBodyLimit>>10)
-	case success && rpcErr != "":
-		return fmt.Errorf("metabase: Metabase refused to start an MCP session: %s", rpcErr)
-	case success && rpc:
+	case success && responseErr != "":
+		return fmt.Errorf("metabase: Metabase refused to start an MCP session: %s", responseErr)
+	case success && response:
 		return nil
 	case status == http.StatusForbidden && strings.Contains(text, "MCP server is not enabled"):
 		return ErrMCPDisabled
@@ -120,39 +125,60 @@ func notMetabase(origin string, status int, header http.Header, text string) err
 	return fmt.Errorf("metabase: %s did not answer like Metabase (HTTP %d: %s). Something in front of it, such as a VPN, Tailscale, or an access proxy, may be rejecting this machine. Check that this machine can reach Metabase and that the instance URL is right, or ask your Metabase admin", origin, status, detail)
 }
 
-// sseMessage returns the data of the first event in an SSE body, where a
-// streamable HTTP server may put its initialize response.
-func sseMessage(body []byte) []byte {
+// readSSEResponse reads SSE events until one carries the response to the
+// probe's initialize request (id 1), skipping notifications and requests
+// the server may send first. It returns that message, or nil and whether
+// probeBodyLimit was reached without one.
+func readSSEResponse(stream io.Reader) ([]byte, bool) {
+	limited := &io.LimitedReader{R: stream, N: probeBodyLimit}
+	reader := bufio.NewReader(limited)
 	var data []string
-	for line := range strings.Lines(string(body)) {
+	for {
+		line, err := reader.ReadString('\n')
 		line = strings.TrimRight(line, "\r\n")
 		if value, ok := strings.CutPrefix(line, "data:"); ok {
 			data = append(data, strings.TrimPrefix(value, " "))
-			continue
 		}
-		if line == "" && len(data) > 0 {
-			break
+		if (line == "" || err != nil) && len(data) > 0 {
+			message := []byte(strings.Join(data, "\n"))
+			if found, refused := initializeResponse(message); found || refused != "" {
+				return message, false
+			}
+			data = nil
+		}
+		if err != nil {
+			return nil, limited.N <= 0
 		}
 	}
-	return []byte(strings.Join(data, "\n"))
 }
 
-// parseJSONRPC reports whether body is a JSON-RPC 2.0 message and, when it
-// is an error response, the error's message.
-func parseJSONRPC(body []byte) (bool, string) {
+// initializeResponse reports whether body is the JSON-RPC response to the
+// probe's initialize request (id 1) and, when it is an error, its message.
+func initializeResponse(body []byte) (bool, string) {
 	var msg struct {
-		JSONRPC string `json:"jsonrpc"`
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
 		Error   *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(body, &msg) != nil || msg.JSONRPC != "2.0" {
+	if json.Unmarshal(body, &msg) != nil || msg.JSONRPC != "2.0" || string(msg.ID) != "1" {
 		return false, ""
 	}
 	if msg.Error != nil {
-		return true, snippet(msg.Error.Message)
+		return false, snippet(msg.Error.Message)
 	}
-	return true, ""
+	return msg.Result != nil, ""
+}
+
+// parseJSONRPC reports whether body is any JSON-RPC 2.0 message, such as
+// the error of Metabase's 401 challenge.
+func parseJSONRPC(body []byte) bool {
+	var msg struct {
+		JSONRPC string `json:"jsonrpc"`
+	}
+	return json.Unmarshal(body, &msg) == nil && msg.JSONRPC == "2.0"
 }
 
 func rpcMessage(body []byte) string {

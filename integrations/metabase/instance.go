@@ -41,8 +41,17 @@ func NormalizeInstanceURL(raw string) (string, error) {
 		return "", fmt.Errorf("metabase: invalid url %q: %w", raw, err)
 	}
 	// url.URL re-escapes the host (such as an IPv6 zone) and the path.
-	normalized := url.URL{Scheme: strings.ToLower(parsed.Scheme), Host: strings.ToLower(parsed.Host), Path: decoded, RawPath: path}
+	normalized := url.URL{Scheme: strings.ToLower(parsed.Scheme), Host: lowerHost(parsed.Host), Path: decoded, RawPath: path}
 	return normalized.String(), nil
+}
+
+// lowerHost lowercases a host[:port] except an IPv6 zone, since interface
+// names can be case-sensitive.
+func lowerHost(host string) string {
+	if before, zone, ok := strings.Cut(host, "%"); ok {
+		return strings.ToLower(before) + "%" + zone
+	}
+	return strings.ToLower(host)
 }
 
 // SignInTarget returns the origin used for OAuth discovery and the MCP

@@ -392,22 +392,22 @@ func (m *metabase) executeHosted(ctx context.Context, hosted *remotemcp.ToolSess
 	if !hosted.Lists(toolName) {
 		return mcp.ErrResult(fmt.Errorf("unknown tool: %s (signed in to Metabase's MCP server, which offers a different tool set from API key mode; search again to see its tools)", toolName))
 	}
-	// remotemcp strips its own "metabase_" prefix to recover the upstream name.
-	result, err := hosted.Remote().Execute(ctx, toolName, args)
-	if err == nil && result != nil && result.IsError && transportRefusal(result.Data) {
-		if cause := m.diagnose(ctx, hosted); cause != nil {
-			return mcp.ErrResult(cause)
-		}
+	caller, ok := hosted.Remote().(remotemcp.Caller)
+	if !ok {
+		return hosted.Remote().Execute(ctx, toolName, args)
 	}
-	return result, err
-}
-
-// transportRefusal reports whether a failed call's text is an HTTP refusal
-// from the MCP client rather than a tool's own error message.
-func transportRefusal(text string) bool {
-	return strings.HasSuffix(text, http.StatusText(http.StatusForbidden)) ||
-		strings.HasSuffix(text, http.StatusText(http.StatusUnauthorized)) ||
-		strings.HasPrefix(text, "connect to ")
+	// remotemcp strips its own "metabase_" prefix to recover the upstream name.
+	result, err := caller.Call(ctx, toolName, args)
+	if err == nil {
+		return result, nil
+	}
+	// The call never reached the tool (no session, or an HTTP refusal), so
+	// the endpoint is probed to explain why; a tool's own error is never
+	// probed.
+	if cause := m.diagnose(ctx, hosted); cause != nil {
+		return mcp.ErrResult(fmt.Errorf("%w (the call failed with: %v)", cause, err))
+	}
+	return mcp.ErrResult(err)
 }
 
 // CompactSpec serves the REST specs except in sign-in mode. MCP responses

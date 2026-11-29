@@ -421,13 +421,29 @@ func (r *remote) ListTools(ctx context.Context) ([]mcp.ToolDefinition, error) {
 }
 
 func (r *remote) Execute(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error) {
+	result, err := r.Call(ctx, toolName, args)
+	if err != nil {
+		return &mcp.ToolResult{Data: err.Error(), IsError: true}, nil
+	}
+	return result, nil
+}
+
+// Caller is a remote MCP client that reports transport failures (no
+// session, or an HTTP refusal) as errors, apart from the tool's own error
+// results, so an adapter can explain them.
+type Caller interface {
+	Call(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error)
+}
+
+// Call is Execute with transport failures returned as err.
+func (r *remote) Call(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error) {
 	ctx = upstreamContext(ctx)
 	session, err := r.connect(ctx)
 	if sessionGone(err) {
 		session, err = r.connect(ctx)
 	}
 	if err != nil {
-		return &mcp.ToolResult{Data: err.Error(), IsError: true}, nil
+		return nil, err
 	}
 
 	remoteName := strings.TrimPrefix(string(toolName), r.name+"_")
@@ -440,7 +456,7 @@ func (r *remote) Execute(ctx context.Context, toolName mcp.ToolName, args map[st
 		Arguments: args,
 	})
 	if err != nil {
-		return &mcp.ToolResult{Data: err.Error(), IsError: true}, nil
+		return nil, err
 	}
 
 	if r.structured {

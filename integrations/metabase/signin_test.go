@@ -45,6 +45,8 @@ type mcpFixture struct {
 	refusal func(w http.ResponseWriter)
 	bearers []string
 	oauth   http.Handler
+	// toolError, when set, makes every tool return it as its own error.
+	toolError string
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -64,7 +66,11 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 		server.AddTool(tool, func(_ context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 			f.mu.Lock()
 			f.calls = append(f.calls, req.Params.Name)
+			toolError := f.toolError
 			f.mu.Unlock()
+			if toolError != "" {
+				return &mcpsdk.CallToolResult{IsError: true, Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: toolError}}}, nil
+			}
 			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "{}"}}, StructuredContent: map[string]any{"tool": req.Params.Name, "source": "mcp"}}, nil
 		})
 	}
@@ -285,7 +291,26 @@ func TestSignIn_CallRefusedMidSessionIsExplained(t *testing.T) {
 	result, err := m.Execute(context.Background(), "metabase_search", nil)
 	require.NoError(t, err)
 	require.True(t, result.IsError)
-	assert.Equal(t, ErrMCPDisabled.Error(), result.Data)
+	assert.Contains(t, result.Data, ErrMCPDisabled.Error())
+	assert.Contains(t, result.Data, "the call failed with")
+}
+
+func TestSignIn_ToolErrorIsNotProbed(t *testing.T) {
+	f := newMCPFixture(t)
+	f.toolError = "Forbidden"
+	m := signedIn(t, f)
+	require.True(t, m.Healthy(context.Background()))
+	f.mu.Lock()
+	before := len(f.bearers)
+	f.mu.Unlock()
+
+	result, err := m.Execute(context.Background(), "metabase_search", nil)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Equal(t, "Forbidden", result.Data, "the tool's own error is returned as is")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Len(t, f.bearers, before+1, "only the tool call reached Metabase, no diagnostic probe")
 }
 
 func TestSignIn_NewTokenRereadsTools(t *testing.T) {

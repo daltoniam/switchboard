@@ -3,8 +3,11 @@ package metabase
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +24,7 @@ func TestNormalizeInstanceURL(t *testing.T) {
 		{raw: "https://example.com/metabase/?x=1#y", want: "https://example.com/metabase"},
 		{raw: "http://metabase.internal:3000", want: "http://metabase.internal:3000"},
 		{raw: "http://[fe80::1%25eth0]:3000/", want: "http://[fe80::1%25eth0]:3000"},
+		{raw: "http://[FE80::1%25En0]:3000", want: "http://[fe80::1%25En0]:3000"},
 		{raw: "https://example.com/my%20metabase/", want: "https://example.com/my%20metabase"},
 		{raw: "", wantErr: "url is required"},
 		{raw: "ftp://metabase.example.com", wantErr: "invalid url"},
@@ -73,9 +77,7 @@ func TestClassify(t *testing.T) {
 		{name: "OAuth challenge before sign-in", status: 401, header: challenge, body: challengeBody},
 		{name: "challenge after sign-in", status: 401, header: challenge, body: challengeBody, withToken: true, want: ErrSignInRejected},
 		{name: "initialized", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{}}`, withToken: true},
-		{name: "initialized over SSE", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n", withToken: true},
-		{name: "initialize error over SSE", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"MCP access is not enabled for your account\"}}\n\n", withToken: true, contains: []string{"refused to start an MCP session: MCP access is not enabled"}},
-		{name: "SSE without a message", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: ": keepalive\n\n", withToken: true, contains: []string{"did not answer like Metabase"}},
+		{name: "notification is not the initialize response", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","method":"notifications/message","params":{}}`, withToken: true, contains: []string{"did not answer like Metabase"}},
 		{name: "MCP server off", status: 403, header: http.Header{}, body: "MCP server is not enabled.", want: ErrMCPDisabled},
 		{name: "AI features off", status: 403, header: jsonHeader, body: `{"message":"AI features are not enabled."}`, want: ErrAIDisabled},
 		{name: "account without MCP access", status: 403, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"MCP access is not enabled for your account. Ask an administrator to enable it under Admin > AI > Usage controls > MCP tools access."}}`, withToken: true,
@@ -129,4 +131,48 @@ func TestProbe_Unreachable(t *testing.T) {
 	assert.Contains(t, err.Error(), "could not reach https://metabase.render.com")
 	assert.Contains(t, err.Error(), "no route to host")
 	assert.Contains(t, err.Error(), "Tailscale")
+}
+
+func TestProbe_SSE(t *testing.T) {
+	const (
+		notification = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n"
+		result       = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n"
+		refusal      = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"MCP access is not enabled for your account\"}}\n\n"
+	)
+	tests := []struct {
+		name   string
+		events string
+		want   string
+	}{
+		{name: "result after a notification, stream left open", events: notification + result},
+		{name: "error after a notification", events: notification + refusal, want: "refused to start an MCP session: MCP access is not enabled"},
+		{name: "stream ends without a response", events: ": keepalive\n\n" + notification, want: "did not answer like Metabase"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			done := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tt.events)
+				w.(http.Flusher).Flush()
+				if tt.want == "" {
+					// Keep the stream open, as a server may after replying.
+					select {
+					case <-done:
+					case <-r.Context().Done():
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(done) })
+			started := time.Now()
+			err := probe(context.Background(), &http.Client{Timeout: 5 * time.Second}, server.URL, "token")
+			if tt.want == "" {
+				require.NoError(t, err)
+				assert.Less(t, time.Since(started), 3*time.Second, "the probe stops reading once the response arrives")
+				return
+			}
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
 }

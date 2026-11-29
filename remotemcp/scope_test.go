@@ -1,7 +1,9 @@
 package remotemcp
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -134,4 +136,22 @@ func TestConvertTools_SkipsAppOnlyTools(t *testing.T) {
 			assert.Equal(t, tt.listed, len(defs) == 1)
 		})
 	}
+}
+
+func TestCall_ReturnsTransportFailures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "MCP server is not enabled.", http.StatusForbidden)
+	}))
+	t.Cleanup(server.Close)
+	r := New("x", server.URL)
+	require.NoError(t, r.Configure(context.Background(), mcp.Credentials{"access_token": "t"}))
+	t.Cleanup(func() { _ = r.(io.Closer).Close() })
+
+	result, err := r.(Caller).Call(context.Background(), "x_tool", nil)
+	assert.Nil(t, result)
+	require.Error(t, err, "a refusal before the tool runs is an error, not a tool result")
+
+	result, err = r.Execute(context.Background(), "x_tool", nil)
+	require.NoError(t, err)
+	assert.True(t, result.IsError, "Execute still reports it as an error result")
 }
