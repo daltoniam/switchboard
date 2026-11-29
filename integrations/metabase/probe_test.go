@@ -167,11 +167,9 @@ func TestProbe_SSE(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			t.Cleanup(func() { close(done) })
-			started := time.Now()
 			err := probe(context.Background(), &http.Client{Timeout: 5 * time.Second}, server.URL, "token")
 			if tt.want == "" {
-				require.NoError(t, err)
-				assert.Less(t, time.Since(started), 3*time.Second, "the probe stops reading once the response arrives")
+				require.NoError(t, err, "a probe waiting for the open stream to end would hit the client timeout")
 				return
 			}
 			require.ErrorContains(t, err, tt.want)
