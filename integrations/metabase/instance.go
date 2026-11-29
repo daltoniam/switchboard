@@ -33,7 +33,10 @@ func NormalizeInstanceURL(raw string) (string, error) {
 	}
 	path := strings.TrimRight(parsed.EscapedPath(), "/")
 	for _, alias := range mcpPathAliases {
-		path = strings.TrimSuffix(path, alias)
+		if trimmed, ok := strings.CutSuffix(path, alias); ok {
+			path = trimmed
+			break
+		}
 	}
 	path = strings.TrimRight(path, "/")
 	decoded, err := url.PathUnescape(path)

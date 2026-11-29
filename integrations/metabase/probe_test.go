@@ -22,6 +22,7 @@ func TestNormalizeInstanceURL(t *testing.T) {
 		{raw: "https://Metabase.Example.com/api/metabase-mcp", want: "https://metabase.example.com"},
 		{raw: "https://metabase.example.com/api/mcp/", want: "https://metabase.example.com"},
 		{raw: "https://example.com/metabase/?x=1#y", want: "https://example.com/metabase"},
+		{raw: "https://example.com/api/mcp/api/metabase-mcp", want: "https://example.com/api/mcp"},
 		{raw: "http://metabase.internal:3000", want: "http://metabase.internal:3000"},
 		{raw: "http://[fe80::1%25eth0]:3000/", want: "http://[fe80::1%25eth0]:3000"},
 		{raw: "http://[FE80::1%25En0]:3000", want: "http://[fe80::1%25En0]:3000"},
