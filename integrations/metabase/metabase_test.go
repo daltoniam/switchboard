@@ -40,10 +40,11 @@ func TestConfigure_MissingURL(t *testing.T) {
 }
 
 func TestConfigure_TrimsTrailingSlash(t *testing.T) {
-	m := &metabase{client: &http.Client{}}
+	m := &metabase{}
 	err := m.Configure(context.Background(), mcp.Credentials{"api_key": "key", "url": "https://metabase.example.com/"})
 	assert.NoError(t, err)
-	assert.Equal(t, "https://metabase.example.com", m.baseURL)
+	require.NotNil(t, m.native)
+	assert.Equal(t, "https://metabase.example.com", m.native.baseURL)
 }
 
 func TestTools(t *testing.T) {
@@ -74,7 +75,7 @@ func TestTools_NoDuplicateNames(t *testing.T) {
 }
 
 func TestExecute_UnknownTool(t *testing.T) {
-	m := &metabase{apiKey: "key", baseURL: "http://localhost", client: &http.Client{}}
+	m := &metabase{native: newClient("key", "http://localhost")}
 	result, err := m.Execute(context.Background(), "metabase_nonexistent", nil)
 	require.NoError(t, err)
 	assert.True(t, result.IsError)
@@ -110,7 +111,7 @@ func TestDoRequest_Success(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	m := &metabase{apiKey: "test-key", baseURL: ts.URL, client: ts.Client()}
+	m := &client{apiKey: "test-key", baseURL: ts.URL, client: ts.Client()}
 	data, err := m.get(context.Background(), "/api/test")
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "1")
@@ -123,7 +124,7 @@ func TestDoRequest_APIError(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	m := &metabase{apiKey: "bad-key", baseURL: ts.URL, client: ts.Client()}
+	m := &client{apiKey: "bad-key", baseURL: ts.URL, client: ts.Client()}
 	_, err := m.get(context.Background(), "/api/test")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "metabase API error (401)")
@@ -135,7 +136,7 @@ func TestDoRequest_204NoContent(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	m := &metabase{apiKey: "key", baseURL: ts.URL, client: ts.Client()}
+	m := &client{apiKey: "key", baseURL: ts.URL, client: ts.Client()}
 	data, err := m.doRequest(context.Background(), "DELETE", "/api/test", nil)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "success")
@@ -152,7 +153,7 @@ func TestPost(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	m := &metabase{apiKey: "key", baseURL: ts.URL, client: ts.Client()}
+	m := &client{apiKey: "key", baseURL: ts.URL, client: ts.Client()}
 	data, err := m.post(context.Background(), "/api/test", map[string]string{"key": "val"})
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "created")

@@ -7,7 +7,7 @@ import (
 	mcp "github.com/daltoniam/switchboard"
 )
 
-func listDashboards(ctx context.Context, m *metabase, _ map[string]any) (*mcp.ToolResult, error) {
+func listDashboards(ctx context.Context, m *client, _ map[string]any) (*mcp.ToolResult, error) {
 	data, err := m.get(ctx, "/api/dashboard")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -15,7 +15,7 @@ func listDashboards(ctx context.Context, m *metabase, _ map[string]any) (*mcp.To
 	return mcp.RawResult(data)
 }
 
-func getDashboard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func getDashboard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "dashboard_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -30,7 +30,7 @@ func getDashboard(ctx context.Context, m *metabase, args map[string]any) (*mcp.T
 	return mcp.RawResult(data)
 }
 
-func createDashboard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func createDashboard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	name := r.Str("name")
 	description := r.Str("description")
@@ -57,7 +57,7 @@ func createDashboard(ctx context.Context, m *metabase, args map[string]any) (*mc
 	return mcp.RawResult(data)
 }
 
-func updateDashboard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func updateDashboard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	id := r.Int("dashboard_id")
 	name := r.Str("name")
@@ -88,7 +88,7 @@ func updateDashboard(ctx context.Context, m *metabase, args map[string]any) (*mc
 	return mcp.RawResult(data)
 }
 
-func deleteDashboard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func deleteDashboard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "dashboard_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -103,7 +103,7 @@ func deleteDashboard(ctx context.Context, m *metabase, args map[string]any) (*mc
 	return mcp.RawResult(data)
 }
 
-func addCardToDashboard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func addCardToDashboard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	dashID := r.Int("dashboard_id")
 	cardID := r.Int("card_id")

@@ -329,6 +329,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 	higgsfieldIntegration := higgsfield.New()
 	ashbyIntegration := ashby.New()
 	pantherIntegration := panther.New()
+	metabaseIntegration := metabase.New()
 	amazonIntegration := amazon.New()
 
 	// One process-wide filesystem catalog. ProjectInterop and the
@@ -358,7 +359,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		ashbyIntegration,
 		pantherIntegration,
 		render.New(),
-		metabase.New(),
+		metabaseIntegration,
 		paperless.New(),
 		obsidian.New(),
 		influxdb.New(),
@@ -528,6 +529,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 	higgsfield.SetConfigService(higgsfieldIntegration, cfgMgr)
 	ashby.SetConfigService(ashbyIntegration, cfgMgr)
 	panther.SetConfigService(pantherIntegration, cfgMgr)
+	metabase.SetConfigService(metabaseIntegration, cfgMgr)
 	amazon.SetBrowserService(amazonIntegration, browserSvc)
 
 	var serverOpts []server.Option
@@ -565,6 +567,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 	}
 	srv := server.New(services, serverOpts...)
 	panther.SetToolsChangedHook(pantherIntegration, srv.RefreshSearchIndex)
+	metabase.SetToolsChangedHook(metabaseIntegration, srv.RefreshSearchIndex)
 
 	if stdioMode {
 		if err := srv.RunStdio(ctx); err != nil {

@@ -452,6 +452,9 @@ func (r *remote) Execute(ctx context.Context, toolName mcp.ToolName, args map[st
 func convertTools(prefix string, tools []*mcpsdk.Tool) []mcp.ToolDefinition {
 	var defs []mcp.ToolDefinition
 	for _, t := range tools {
+		if appOnly(t.Meta) {
+			continue
+		}
 		params := extractParams(t.InputSchema)
 		required := extractRequired(t.InputSchema)
 
@@ -464,6 +467,25 @@ func convertTools(prefix string, tools []*mcpsdk.Tool) []mcp.ToolDefinition {
 		})
 	}
 	return defs
+}
+
+// appOnly reports whether an MCP Apps tool is visible only to the app's own
+// iframe (_meta.ui.visibility without "model"), so a model must not call it.
+func appOnly(meta mcpsdk.Meta) bool {
+	ui, ok := meta["ui"].(map[string]any)
+	if !ok {
+		return false
+	}
+	visibility, ok := ui["visibility"].([]any)
+	if !ok || len(visibility) == 0 {
+		return false
+	}
+	for _, v := range visibility {
+		if v == "model" {
+			return false
+		}
+	}
+	return true
 }
 
 // annotatedAccess classifies a tool from the server's MCP annotations. A

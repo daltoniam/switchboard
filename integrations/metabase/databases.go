@@ -8,7 +8,7 @@ import (
 	mcp "github.com/daltoniam/switchboard"
 )
 
-func listDatabases(ctx context.Context, m *metabase, _ map[string]any) (*mcp.ToolResult, error) {
+func listDatabases(ctx context.Context, m *client, _ map[string]any) (*mcp.ToolResult, error) {
 	data, err := m.get(ctx, "/api/database")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -30,7 +30,7 @@ func unwrapData(data json.RawMessage) json.RawMessage {
 	return data
 }
 
-func getDatabase(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func getDatabase(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "database_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -45,7 +45,7 @@ func getDatabase(ctx context.Context, m *metabase, args map[string]any) (*mcp.To
 	return mcp.RawResult(data)
 }
 
-func listTables(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func listTables(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "database_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -60,7 +60,7 @@ func listTables(ctx context.Context, m *metabase, args map[string]any) (*mcp.Too
 	return mcp.RawResult(data)
 }
 
-func getTable(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func getTable(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "table_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -75,7 +75,7 @@ func getTable(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolR
 	return mcp.RawResult(data)
 }
 
-func getTableFields(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func getTableFields(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "table_id")
 	if err != nil {
 		return mcp.ErrResult(err)

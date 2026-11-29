@@ -116,3 +116,22 @@ func TestConvertTools_AccessFromAnnotations(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertTools_SkipsAppOnlyTools(t *testing.T) {
+	tests := []struct {
+		name   string
+		meta   mcpsdk.Meta
+		listed bool
+	}{
+		{name: "no meta", meta: nil, listed: true},
+		{name: "model and app", meta: mcpsdk.Meta{"ui": map[string]any{"visibility": []any{"model", "app"}}}, listed: true},
+		{name: "ui without visibility", meta: mcpsdk.Meta{"ui": map[string]any{"resourceUri": "ui://x"}}, listed: true},
+		{name: "app only", meta: mcpsdk.Meta{"ui": map[string]any{"visibility": []any{"app"}}}, listed: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			defs := convertTools("x", []*mcpsdk.Tool{{Name: "tool", Meta: tt.meta}})
+			assert.Equal(t, tt.listed, len(defs) == 1)
+		})
+	}
+}
