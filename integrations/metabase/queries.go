@@ -8,7 +8,7 @@ import (
 	mcp "github.com/daltoniam/switchboard"
 )
 
-func executeQuery(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func executeQuery(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	dbID := r.Int("database_id")
 	query := r.Str("query")
@@ -35,7 +35,7 @@ func executeQuery(ctx context.Context, m *metabase, args map[string]any) (*mcp.T
 	return mcp.RawResult(data)
 }
 
-func executeCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func executeCard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	cardID := r.Int("card_id")
 	params := r.Str("parameters")
@@ -66,7 +66,7 @@ func executeCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.To
 	return mcp.RawResult(data)
 }
 
-func listCards(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func listCards(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	filter, err := mcp.ArgStr(args, "filter")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -82,7 +82,7 @@ func listCards(ctx context.Context, m *metabase, args map[string]any) (*mcp.Tool
 	return mcp.RawResult(data)
 }
 
-func getCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func getCard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "card_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -97,7 +97,7 @@ func getCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolRe
 	return mcp.RawResult(data)
 }
 
-func createCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func createCard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	name := r.Str("name")
 	dbID := r.Int("database_id")
@@ -144,7 +144,7 @@ func createCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.Too
 	return mcp.RawResult(data)
 }
 
-func updateCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func updateCard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	id := r.Int("card_id")
 	name := r.Str("name")
@@ -195,7 +195,7 @@ func updateCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.Too
 	return mcp.RawResult(data)
 }
 
-func deleteCard(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func deleteCard(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgInt(args, "card_id")
 	if err != nil {
 		return mcp.ErrResult(err)

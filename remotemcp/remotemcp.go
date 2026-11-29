@@ -421,13 +421,29 @@ func (r *remote) ListTools(ctx context.Context) ([]mcp.ToolDefinition, error) {
 }
 
 func (r *remote) Execute(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error) {
+	result, err := r.Call(ctx, toolName, args)
+	if err != nil {
+		return &mcp.ToolResult{Data: err.Error(), IsError: true}, nil
+	}
+	return result, nil
+}
+
+// Caller is a remote MCP client that reports transport failures (no
+// session, or an HTTP refusal) as errors, apart from the tool's own error
+// results, so an adapter can explain them.
+type Caller interface {
+	Call(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error)
+}
+
+// Call is Execute with transport failures returned as err.
+func (r *remote) Call(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error) {
 	ctx = upstreamContext(ctx)
 	session, err := r.connect(ctx)
 	if sessionGone(err) {
 		session, err = r.connect(ctx)
 	}
 	if err != nil {
-		return &mcp.ToolResult{Data: err.Error(), IsError: true}, nil
+		return nil, err
 	}
 
 	remoteName := strings.TrimPrefix(string(toolName), r.name+"_")
@@ -440,7 +456,7 @@ func (r *remote) Execute(ctx context.Context, toolName mcp.ToolName, args map[st
 		Arguments: args,
 	})
 	if err != nil {
-		return &mcp.ToolResult{Data: err.Error(), IsError: true}, nil
+		return nil, err
 	}
 
 	if r.structured {
@@ -452,6 +468,9 @@ func (r *remote) Execute(ctx context.Context, toolName mcp.ToolName, args map[st
 func convertTools(prefix string, tools []*mcpsdk.Tool) []mcp.ToolDefinition {
 	var defs []mcp.ToolDefinition
 	for _, t := range tools {
+		if appOnly(t.Meta) {
+			continue
+		}
 		params := extractParams(t.InputSchema)
 		required := extractRequired(t.InputSchema)
 
@@ -464,6 +483,25 @@ func convertTools(prefix string, tools []*mcpsdk.Tool) []mcp.ToolDefinition {
 		})
 	}
 	return defs
+}
+
+// appOnly reports whether an MCP Apps tool is visible only to the app's own
+// iframe (_meta.ui.visibility without "model"), so a model must not call it.
+func appOnly(meta mcpsdk.Meta) bool {
+	ui, ok := meta["ui"].(map[string]any)
+	if !ok {
+		return false
+	}
+	visibility, ok := ui["visibility"].([]any)
+	if !ok || len(visibility) == 0 {
+		return false
+	}
+	for _, v := range visibility {
+		if v == "model" {
+			return false
+		}
+	}
+	return true
 }
 
 // annotatedAccess classifies a tool from the server's MCP annotations. A

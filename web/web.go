@@ -150,6 +150,10 @@ func (w *WebServer) Handler() http.Handler {
 	mux.HandleFunc("POST /integrations/panther/instance", w.handlePantherInstanceSave)
 	mux.HandleFunc("POST /integrations/panther/api-token", w.handlePantherAPITokenSave)
 	mux.HandleFunc("POST /api/remote/panther/oauth/start", w.handlePantherOAuthStart)
+	mux.HandleFunc("GET /integrations/metabase/setup", w.handleMetabaseSetup)
+	mux.HandleFunc("POST /integrations/metabase/instance", w.handleMetabaseInstanceSave)
+	mux.HandleFunc("POST /integrations/metabase/api-key", w.handleMetabaseAPIKeySave)
+	mux.HandleFunc("POST /api/remote/metabase/oauth/start", w.handleMetabaseOAuthStart)
 
 	mux.HandleFunc("POST /api/remote/{name}/oauth/start", w.handleRemoteMCPOAuthStart)
 	mux.HandleFunc("GET /api/remote/{name}/oauth/callback", w.handleRemoteMCPOAuthCallback)
@@ -462,6 +466,7 @@ var setupIntegrations = map[string]bool{
 	"higgsfield":   true,
 	"ashby":        true,
 	"panther":      true,
+	"metabase":     true,
 	"sentry":       true,
 	"gmail":        true,
 	"gcal":         true,
@@ -1930,6 +1935,21 @@ var remoteOAuthProfiles = map[string]remoteOAuthProfile{
 		Options:            remotemcp.OAuthOptions{AdvertisedScope: true, ClientName: "Switchboard"},
 		CredentialKey:      "mcp_access_token",
 		ClearCredentialKey: "api_token",
+		Renewable:          true,
+	},
+	// Metabase's built-in MCP server lives on each instance, so sign-in
+	// starts from handleMetabaseOAuthStart with the saved URL and resource
+	// <instance>/api/metabase-mcp. The protected resource advertises the five
+	// coarse MCP scopes (agent:content:read, agent:query:run,
+	// agent:content:write, agent:sql:run, agent:delivery:write), which are
+	// what its tools check; the authorization server's longer list holds
+	// scopes no MCP tool accepts. Signing in clears a saved API key, which
+	// would otherwise select API key mode.
+	"metabase": {
+		CallbackPath:       "/api/remote/metabase/oauth/callback",
+		Options:            remotemcp.OAuthOptions{AdvertisedScope: true, ClientName: "Switchboard"},
+		CredentialKey:      "mcp_access_token",
+		ClearCredentialKey: "api_key",
 		Renewable:          true,
 	},
 }

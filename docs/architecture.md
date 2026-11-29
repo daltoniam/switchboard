@@ -76,8 +76,11 @@ integrations/
     figma.go                 Official hosted Figma MCP proxy filtered to FigJam planning tools
     figma_test.go            FigJam tool filtering, skill injection, and routing tests
   metabase/
-    metabase.go              Metabase integration adapter (core, dispatch, HTTP helpers)
-    tools.go                 Metabase tool definitions (~22 tools)
+    metabase.go              Metabase adapter: Sign in with Metabase (built-in MCP server over OAuth, tools from the server) or API key mode
+    client.go                API key mode REST client and dispatch
+    instance.go              Metabase URL normalization and sign-in target
+    probe.go                 MCP endpoint probe mapping disabled servers and non-Metabase answers to clear errors
+    tools.go                 API key mode tool definitions (23 tools)
     databases.go             Database, table, field metadata handlers
     queries.go               Native SQL query execution, card CRUD handlers
     dashboards.go            Dashboard CRUD, add-card-to-dashboard handlers

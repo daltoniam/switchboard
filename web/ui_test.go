@@ -224,7 +224,7 @@ func uiSearch(t *testing.T, app *uiApp) []string {
 	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{Endpoint: app.URL + "/mcp", DisableStandaloneSSE: true}, nil)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, session.Close()) }()
-	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "search", Arguments: map[string]any{"query": "metabase_list_databases", "integration": "metabase", "limit": 1}})
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "search", Arguments: map[string]any{"query": "paperless list tags", "integration": "paperless", "limit": 5}})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 	require.NotEmpty(t, result.Content)
@@ -241,14 +241,14 @@ func uiSearch(t *testing.T, app *uiApp) []string {
 		names = append(names, tool.Name)
 	}
 	if len(names) > 0 {
-		require.Contains(t, names, "metabase_list_databases")
-		result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "execute", Arguments: map[string]any{"tool_name": "metabase_list_databases", "arguments": map[string]any{}}})
+		require.Contains(t, names, "paperless_list_tags")
+		result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "execute", Arguments: map[string]any{"tool_name": "paperless_list_tags", "arguments": map[string]any{}}})
 		require.NoError(t, err)
 		require.False(t, result.IsError)
 		require.NotEmpty(t, result.Content)
 		text, ok = result.Content[0].(*mcpsdk.TextContent)
 		require.True(t, ok)
-		require.Contains(t, text.Text, "UI fixture database")
+		require.Contains(t, text.Text, "UI fixture tag")
 	}
 	return names
 }
@@ -267,16 +267,16 @@ func uiCapture(t *testing.T, page playwright.Page, name string) {
 func TestUIIntegrationLifecycle(t *testing.T) {
 	app := newUIApp(t)
 	provider := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Header.Get("x-api-key") != "ui-fixture-key" {
+		if request.Header.Get("Authorization") != "Token ui-fixture-key" {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
-		case "/api/user/current":
-			_, _ = io.WriteString(writer, `{"id":1,"email":"ui@example.test"}`)
-		case "/api/database":
-			_, _ = io.WriteString(writer, `{"data":[{"id":1,"name":"UI fixture database","engine":"postgres"}]}`)
+		case "/api/users/me/":
+			_, _ = io.WriteString(writer, `{"id":1,"username":"ui"}`)
+		case "/api/tags/":
+			_, _ = io.WriteString(writer, `{"count":1,"next":null,"previous":null,"results":[{"id":1,"name":"UI fixture tag","color":"#a6cee3","document_count":2}]}`)
 		default:
 			http.NotFound(writer, request)
 		}
@@ -284,12 +284,12 @@ func TestUIIntegrationLifecycle(t *testing.T) {
 	t.Cleanup(provider.Close)
 	page := uiPage(t)
 	uiNavigate(t, page, app.URL+"/integrations")
-	card := page.Locator(`a.integration-card[href="/integrations/metabase"]`)
+	card := page.Locator(`a.integration-card[href="/integrations/paperless"]`)
 	uiText(t, card, "Disabled")
 	require.Empty(t, uiSearch(t, app))
 	require.NoError(t, card.Click())
 	form := page.Locator("#integration-configuration")
-	key := form.Locator("#cred_api_key")
+	key := form.Locator("#cred_token")
 	endpoint := form.Locator("#cred_url")
 	inputType, err := key.GetAttribute("type")
 	require.NoError(t, err)
@@ -306,11 +306,11 @@ func TestUIIntegrationLifecycle(t *testing.T) {
 	uiSave(t, page)
 	uiText(t, page.Locator(".badge").First(), "Connected")
 	require.NotEmpty(t, uiSearch(t, app))
-	uiCapture(t, page, "metabase-desktop")
+	uiCapture(t, page, "paperless-desktop")
 	require.NoError(t, page.SetViewportSize(390, 844))
-	uiCapture(t, page, "metabase-mobile")
+	uiCapture(t, page, "paperless-mobile")
 	app.restart()
-	uiNavigate(t, page, app.URL+"/integrations/metabase")
+	uiNavigate(t, page, app.URL+"/integrations/paperless")
 	uiText(t, page.Locator(".badge").First(), "Connected")
 	value, err = key.InputValue()
 	require.NoError(t, err)
@@ -334,17 +334,17 @@ func TestUIIntegrationLifecycle(t *testing.T) {
 	require.Empty(t, uiSearch(t, app))
 	uiNavigate(t, page, app.URL+"/integrations")
 	uiText(t, card, "Disabled")
-	uiCapture(t, page, "metabase-disabled")
+	uiCapture(t, page, "paperless-disabled")
 	app.restart()
-	uiNavigate(t, page, app.URL+"/integrations/metabase")
+	uiNavigate(t, page, app.URL+"/integrations/paperless")
 	uiText(t, page.Locator(".badge").First(), "Disabled")
 	require.Empty(t, uiSearch(t, app))
 	data, err := os.ReadFile(filepath.Join(app.home, ".config", "switchboard", "config.json"))
 	require.NoError(t, err)
 	var saved mcp.Config
 	require.NoError(t, json.Unmarshal(data, &saved))
-	require.False(t, saved.Integrations["metabase"].Enabled)
-	require.Equal(t, provider.URL, saved.Integrations["metabase"].Credentials["url"])
+	require.False(t, saved.Integrations["paperless"].Enabled)
+	require.Equal(t, provider.URL, saved.Integrations["paperless"].Credentials["url"])
 }
 
 func TestUIOneCardPerProduct(t *testing.T) {
