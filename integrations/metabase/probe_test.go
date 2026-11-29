@@ -76,7 +76,9 @@ func TestClassify(t *testing.T) {
 	}{
 		{name: "OAuth challenge before sign-in", status: 401, header: challenge, body: challengeBody},
 		{name: "challenge after sign-in", status: 401, header: challenge, body: challengeBody, withToken: true, want: ErrSignInRejected},
-		{name: "initialized", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{}}`, withToken: true},
+		{name: "initialized", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"Metabase MCP"}}}`, withToken: true},
+		{name: "null result", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":null}`, withToken: true, contains: []string{"did not answer like Metabase"}},
+		{name: "result without protocol version", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`, withToken: true, contains: []string{"did not answer like Metabase"}},
 		{name: "notification is not the initialize response", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","method":"notifications/message","params":{}}`, withToken: true, contains: []string{"did not answer like Metabase"}},
 		{name: "MCP server off", status: 403, header: http.Header{}, body: "MCP server is not enabled.", want: ErrMCPDisabled},
 		{name: "AI features off", status: 403, header: jsonHeader, body: `{"message":"AI features are not enabled."}`, want: ErrAIDisabled},
@@ -136,7 +138,7 @@ func TestProbe_Unreachable(t *testing.T) {
 func TestProbe_SSE(t *testing.T) {
 	const (
 		notification = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n"
-		result       = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n"
+		result       = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\"}}\n\n"
 		refusal      = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"MCP access is not enabled for your account\"}}\n\n"
 	)
 	tests := []struct {
@@ -173,6 +175,28 @@ func TestProbe_SSE(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+type brokenBody struct{}
+
+func (brokenBody) Read([]byte) (int, error) { return 0, errors.New("connection reset by peer") }
+
+func (brokenBody) Close() error { return nil }
+
+type brokenBodyTransport struct{ contentType string }
+
+func (b brokenBodyTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {b.contentType}}, Body: brokenBody{}}, nil
+}
+
+func TestProbe_ReadErrorIsKept(t *testing.T) {
+	for _, contentType := range []string{"application/json", "text/event-stream"} {
+		t.Run(contentType, func(t *testing.T) {
+			err := probe(context.Background(), &http.Client{Transport: brokenBodyTransport{contentType: contentType}}, "https://metabase.render.com", "token")
+			require.ErrorContains(t, err, "reading the answer from https://metabase.render.com/api/metabase-mcp failed: connection reset by peer")
+			assert.NotContains(t, err.Error(), "did not answer like Metabase")
 		})
 	}
 }

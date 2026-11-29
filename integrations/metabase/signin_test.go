@@ -47,6 +47,8 @@ type mcpFixture struct {
 	oauth   http.Handler
 	// toolError, when set, makes every tool return it as its own error.
 	toolError string
+	// listGate, when set, holds every tools/list until it is closed.
+	listGate chan struct{}
 }
 
 func newMCPFixture(t *testing.T) *mcpFixture {
@@ -103,6 +105,18 @@ func (f *mcpFixture) serveMCP(w http.ResponseWriter, r *http.Request, handler ht
 	if refusal != nil {
 		refusal(w)
 		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	f.mu.Lock()
+	gate := f.listGate
+	f.mu.Unlock()
+	if gate != nil && strings.Contains(string(body), `"tools/list"`) {
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
 	}
 	if r.Header.Get("Authorization") != "Bearer "+fixtureToken {
 		w.Header().Set("WWW-Authenticate", challengeHeader(f.server.URL))
@@ -346,15 +360,23 @@ func TestClose_IsIdempotent(t *testing.T) {
 
 func TestToolsChangedHook_FiresForLateList(t *testing.T) {
 	previous := firstListWait
-	firstListWait = 0
+	firstListWait = 50 * time.Millisecond
 	t.Cleanup(func() { firstListWait = previous })
 	f := newMCPFixture(t)
+	f.listGate = make(chan struct{})
 	m := New().(*metabase)
 	t.Cleanup(func() { assert.NoError(t, m.Close()) })
 	changed := make(chan struct{}, 1)
 	SetToolsChangedHook(m, func() { changed <- struct{}{} })
 	require.NoError(t, m.Configure(context.Background(), mcp.Credentials{"url": f.server.URL, "mcp_access_token": fixtureToken}))
-	_ = m.Tools()
+
+	assert.Empty(t, m.Tools(), "Tools returns while the first listing is still held")
+	select {
+	case <-changed:
+		t.Fatal("search was told about a list that has not arrived")
+	default:
+	}
+	close(f.listGate)
 	select {
 	case <-changed:
 	case <-time.After(10 * time.Second):

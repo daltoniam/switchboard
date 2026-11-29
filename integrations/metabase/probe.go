@@ -70,12 +70,15 @@ func probe(ctx context.Context, httpClient *http.Client, origin, token string) e
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		// The stream may stay open after the response, so it is read only
 		// until the initialize response arrives.
-		body, truncated = readSSEResponse(resp.Body)
+		body, truncated, err = readSSEResponse(resp.Body)
 	} else {
-		body, _ = io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
+		body, err = io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit+1))
 		if truncated = len(body) > probeBodyLimit; truncated {
 			body = body[:probeBodyLimit]
 		}
+	}
+	if err != nil {
+		return fmt.Errorf("metabase: reading the answer from %s%s failed: %w. Check that this machine can reach your Metabase (for example over your VPN or Tailscale)", origin, mcpPath, err)
 	}
 	return classify(origin, resp.StatusCode, resp.Header, body, truncated, token != "")
 }
@@ -128,8 +131,8 @@ func notMetabase(origin string, status int, header http.Header, text string) err
 // readSSEResponse reads SSE events until one carries the response to the
 // probe's initialize request (id 1), skipping notifications and requests
 // the server may send first. It returns that message, or nil and whether
-// probeBodyLimit was reached without one.
-func readSSEResponse(stream io.Reader) ([]byte, bool) {
+// probeBodyLimit was reached without one, or the error reading the stream.
+func readSSEResponse(stream io.Reader) ([]byte, bool, error) {
 	limited := &io.LimitedReader{R: stream, N: probeBodyLimit}
 	reader := bufio.NewReader(limited)
 	var data []string
@@ -142,12 +145,15 @@ func readSSEResponse(stream io.Reader) ([]byte, bool) {
 		if (line == "" || err != nil) && len(data) > 0 {
 			message := []byte(strings.Join(data, "\n"))
 			if found, refused := initializeResponse(message); found || refused != "" {
-				return message, false
+				return message, false, nil
 			}
 			data = nil
 		}
-		if err != nil {
-			return nil, limited.N <= 0
+		switch {
+		case err == io.EOF:
+			return nil, limited.N <= 0, nil
+		case err != nil:
+			return nil, false, err
 		}
 	}
 }
@@ -158,8 +164,10 @@ func initializeResponse(body []byte) (bool, string) {
 	var msg struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
-		Result  json.RawMessage `json:"result"`
-		Error   *struct {
+		Result  *struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		} `json:"result"`
+		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -169,7 +177,8 @@ func initializeResponse(body []byte) (bool, string) {
 	if msg.Error != nil {
 		return false, snippet(msg.Error.Message)
 	}
-	return msg.Result != nil, ""
+	// An initialize result names the protocol version the server chose.
+	return msg.Result != nil && msg.Result.ProtocolVersion != "", ""
 }
 
 // parseJSONRPC reports whether body is any JSON-RPC 2.0 message, such as
