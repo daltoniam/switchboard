@@ -36,7 +36,13 @@ func NormalizeInstanceURL(raw string) (string, error) {
 		path = strings.TrimSuffix(path, alias)
 	}
 	path = strings.TrimRight(path, "/")
-	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host) + path, nil
+	decoded, err := url.PathUnescape(path)
+	if err != nil {
+		return "", fmt.Errorf("metabase: invalid url %q: %w", raw, err)
+	}
+	// url.URL re-escapes the host (such as an IPv6 zone) and the path.
+	normalized := url.URL{Scheme: strings.ToLower(parsed.Scheme), Host: strings.ToLower(parsed.Host), Path: decoded, RawPath: path}
+	return normalized.String(), nil
 }
 
 // SignInTarget returns the origin used for OAuth discovery and the MCP
@@ -47,7 +53,10 @@ func SignInTarget(instanceURL string) (origin, resource string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	parsed, _ := url.Parse(origin)
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return "", "", fmt.Errorf("metabase: invalid url %q: %w", origin, err)
+	}
 	if parsed.Scheme != "https" && !isLoopback(parsed.Hostname()) {
 		return "", "", fmt.Errorf("metabase: Sign in with Metabase needs an https:// instance URL; %s uses plain HTTP, so use the API key option or serve Metabase over HTTPS", origin)
 	}

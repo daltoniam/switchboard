@@ -227,3 +227,14 @@ func TestDoRequest_ResponseTooLarge(t *testing.T) {
 	_, err := newClient("key", ts.URL).get(context.Background(), "/api/dataset")
 	require.ErrorContains(t, err, "is larger than")
 }
+
+func TestDoRequest_UnfollowedRedirectIsAnError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer ts.Close()
+	c := newClient("key", ts.URL)
+	_, err := c.get(context.Background(), "/api/user/current")
+	require.ErrorContains(t, err, "metabase API error (302)")
+	assert.False(t, c.healthy(context.Background()))
+}

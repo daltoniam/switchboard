@@ -91,7 +91,7 @@ func (m *client) doRequest(ctx context.Context, method, path string, body any) (
 		re.RetryAfter = mcp.ParseRetryAfter(resp.Header.Get("Retry-After"))
 		return nil, re
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("metabase API error (%d): %s", resp.StatusCode, string(data))
 	}
 	if resp.StatusCode == 204 || len(data) == 0 {

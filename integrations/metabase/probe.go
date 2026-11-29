@@ -78,17 +78,19 @@ func probe(ctx context.Context, httpClient *http.Client, origin, token string) e
 func classify(origin string, status int, header http.Header, body []byte, truncated, withToken bool) error {
 	text := string(body)
 	challenge := strings.Contains(header.Get("WWW-Authenticate"), "resource_metadata")
-	rpc, rpcErr := parseJSONRPC(body)
 	contentType := header.Get("Content-Type")
+	message := body
+	if strings.HasPrefix(contentType, "text/event-stream") {
+		message = sseMessage(body)
+	}
+	rpc, rpcErr := parseJSONRPC(message)
+	success := status >= 200 && status < 300
 	switch {
-	case status >= 200 && status < 300 && rpcErr != "":
+	case success && truncated:
+		return fmt.Errorf("metabase: %s%s answered with more than %d KiB, too much to check as an MCP initialize result", origin, mcpPath, probeBodyLimit>>10)
+	case success && rpcErr != "":
 		return fmt.Errorf("metabase: Metabase refused to start an MCP session: %s", rpcErr)
-	case status >= 200 && status < 300 && rpc:
-		return nil
-	case status >= 200 && status < 300 && strings.HasPrefix(contentType, "text/event-stream"):
-		return nil
-	case status >= 200 && status < 300 && truncated && strings.HasPrefix(contentType, "application/json"):
-		// Too large to parse, and far larger than any JSON-RPC error.
+	case success && rpc:
 		return nil
 	case status == http.StatusForbidden && strings.Contains(text, "MCP server is not enabled"):
 		return ErrMCPDisabled
@@ -116,6 +118,23 @@ func notMetabase(origin string, status int, header http.Header, text string) err
 		detail = http.StatusText(status)
 	}
 	return fmt.Errorf("metabase: %s did not answer like Metabase (HTTP %d: %s). Something in front of it, such as a VPN, Tailscale, or an access proxy, may be rejecting this machine. Check that this machine can reach Metabase and that the instance URL is right, or ask your Metabase admin", origin, status, detail)
+}
+
+// sseMessage returns the data of the first event in an SSE body, where a
+// streamable HTTP server may put its initialize response.
+func sseMessage(body []byte) []byte {
+	var data []string
+	for line := range strings.Lines(string(body)) {
+		line = strings.TrimRight(line, "\r\n")
+		if value, ok := strings.CutPrefix(line, "data:"); ok {
+			data = append(data, strings.TrimPrefix(value, " "))
+			continue
+		}
+		if line == "" && len(data) > 0 {
+			break
+		}
+	}
+	return []byte(strings.Join(data, "\n"))
 }
 
 // parseJSONRPC reports whether body is a JSON-RPC 2.0 message and, when it

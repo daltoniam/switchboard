@@ -2,7 +2,7 @@ package metabase
 
 import (
 	"context"
-	"net"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -20,6 +20,8 @@ func TestNormalizeInstanceURL(t *testing.T) {
 		{raw: "https://metabase.example.com/api/mcp/", want: "https://metabase.example.com"},
 		{raw: "https://example.com/metabase/?x=1#y", want: "https://example.com/metabase"},
 		{raw: "http://metabase.internal:3000", want: "http://metabase.internal:3000"},
+		{raw: "http://[fe80::1%25eth0]:3000/", want: "http://[fe80::1%25eth0]:3000"},
+		{raw: "https://example.com/my%20metabase/", want: "https://example.com/my%20metabase"},
 		{raw: "", wantErr: "url is required"},
 		{raw: "ftp://metabase.example.com", wantErr: "invalid url"},
 		{raw: "https://user:pass@metabase.example.com", wantErr: "invalid url"},
@@ -46,6 +48,9 @@ func TestSignInTarget(t *testing.T) {
 	_, _, err = SignInTarget("http://metabase.internal:3000")
 	require.ErrorContains(t, err, "needs an https:// instance URL")
 
+	_, _, err = SignInTarget("http://[fe80::1%25eth0]:3000")
+	require.ErrorContains(t, err, "needs an https:// instance URL", "an IPv6 zone survives normalization without a panic")
+
 	_, resource, err = SignInTarget("http://127.0.0.1:8080")
 	require.NoError(t, err, "loopback fixtures may use HTTP")
 	assert.Equal(t, "http://127.0.0.1:8080/api/metabase-mcp", resource)
@@ -68,7 +73,9 @@ func TestClassify(t *testing.T) {
 		{name: "OAuth challenge before sign-in", status: 401, header: challenge, body: challengeBody},
 		{name: "challenge after sign-in", status: 401, header: challenge, body: challengeBody, withToken: true, want: ErrSignInRejected},
 		{name: "initialized", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{}}`, withToken: true},
-		{name: "initialized over SSE", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: "event: message\n", withToken: true},
+		{name: "initialized over SSE", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n", withToken: true},
+		{name: "initialize error over SSE", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"MCP access is not enabled for your account\"}}\n\n", withToken: true, contains: []string{"refused to start an MCP session: MCP access is not enabled"}},
+		{name: "SSE without a message", status: 200, header: http.Header{"Content-Type": {"text/event-stream"}}, body: ": keepalive\n\n", withToken: true, contains: []string{"did not answer like Metabase"}},
 		{name: "MCP server off", status: 403, header: http.Header{}, body: "MCP server is not enabled.", want: ErrMCPDisabled},
 		{name: "AI features off", status: 403, header: jsonHeader, body: `{"message":"AI features are not enabled."}`, want: ErrAIDisabled},
 		{name: "account without MCP access", status: 403, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"MCP access is not enabled for your account. Ask an administrator to enable it under Admin > AI > Usage controls > MCP tools access."}}`, withToken: true,
@@ -79,7 +86,7 @@ func TestClassify(t *testing.T) {
 		{name: "HTML page", status: 200, header: http.Header{"Content-Type": {"text/html"}}, body: "<html>login</html>", contains: []string{"did not answer like Metabase", "HTTP 200"}},
 		{name: "old Metabase", status: 404, header: http.Header{}, body: "Not found.", contains: []string{"/api/metabase-mcp was not found", "API key option"}},
 		{name: "initialize refused with HTTP 200", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unsupported protocol version"}}`, withToken: true, contains: []string{"refused to start an MCP session: Unsupported protocol version"}},
-		{name: "initialize result too large to parse", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"result":{"instructions":"`, truncated: true, withToken: true},
+		{name: "response too large to check", status: 200, header: jsonHeader, body: `{"jsonrpc":"2.0","id":1,"error":{"message":"`, truncated: true, withToken: true, contains: []string{"too much to check"}},
 		{name: "empty error", status: 502, header: http.Header{}, contains: []string{"HTTP 502: Bad Gateway"}},
 	}
 	for _, tt := range tests {
@@ -110,14 +117,16 @@ func TestProbe(t *testing.T) {
 	assert.ErrorIs(t, Probe(context.Background(), f.server.URL, ""), ErrMCPDisabled)
 }
 
-func TestProbe_Unreachable(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := listener.Addr().String()
-	require.NoError(t, listener.Close())
+type failingTransport struct{}
 
-	err = Probe(context.Background(), "http://"+address, "")
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("dial tcp 100.64.0.7:443: connect: no route to host")
+}
+
+func TestProbe_Unreachable(t *testing.T) {
+	err := probe(context.Background(), &http.Client{Transport: failingTransport{}}, "https://metabase.render.com", "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "could not reach http://"+address)
+	assert.Contains(t, err.Error(), "could not reach https://metabase.render.com")
+	assert.Contains(t, err.Error(), "no route to host")
 	assert.Contains(t, err.Error(), "Tailscale")
 }
