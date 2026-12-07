@@ -272,6 +272,11 @@ Open `/integrations/onepassword/setup` and fill in one sign-in method:
 Set only one of the two; existing service account configurations keep working unchanged. Switchboard signs in on first use and keeps the session until the credentials change.
 
 To use more than one 1Password account, add named identities under **Additional 1Password Accounts** on the setup page (stored under `integrations.onepassword.identities`). Each identity has an ID, an optional label, and either a desktop app account name or a service account token. The account above stays the `default` identity, so existing configurations need no change. Every tool takes an optional `identity_id`; `onepassword_list_identities` lists the configured identities without tokens. Only one identity can use the desktop app: the 1Password SDK keeps using the first desktop app account it signs in to until Switchboard restarts, so add other accounts with service account tokens.
+### Grafana (`grafana`)
+
+Reads and edits Grafana dashboards and queries its data sources through the Grafana HTTP API, on Grafana Cloud or self-hosted Grafana. Reads: `grafana_search_dashboards` (start here), `grafana_get_dashboard`, `grafana_list_folders`, `grafana_list_datasources`, and `grafana_get_health`. `grafana_query_datasource` runs PromQL, LogQL or any data source's own query fields, instant or range; it counts as a write because Grafana runs the query with the data source's own database privileges, so raw SQL or Flux could change data. `grafana_save_dashboard` creates or updates a dashboard from its JSON model in a folder; without `overwrite` it refuses to replace a dashboard someone else changed, and an exported dashboard with `__inputs` is imported with an `inputs` map of data source uids. Grafana keeps earlier versions in each dashboard's history.
+
+In Grafana, open **Administration → Users and access → Service accounts**, add a service account with the **Editor** role (or **Viewer** for read-only use), and add a token. Set `GRAFANA_URL` (for example `https://acme.grafana.net`) and `GRAFANA_SERVICE_ACCOUNT_TOKEN`, or enter both on the Grafana integration page and enable it. Redirects are never followed, so the token stays with Grafana. A Grafana Cloud free stack sleeps after inactivity and then answers with a wake-up page; the tools report that and ask you to open the stack in a browser.
 
 ### GroupMe (`groupme`)
 
@@ -439,6 +444,8 @@ Environment variables override credential values but do not change the durable e
 | Front | `base_url` | `FRONT_BASE_URL` (optional — default `https://api2.frontapp.com`) |
 | 1Password | `account_name` | `OP_ACCOUNT_NAME` (account name from the 1Password desktop app sidebar; needs Settings → Developer → Integrate with 1Password SDKs) |
 | 1Password | `service_account_token` | `OP_SERVICE_ACCOUNT_TOKEN` (service account token, `ops_...`, for headless setups; set only one of the two) |
+| Grafana | `base_url` | `GRAFANA_URL` (Grafana root URL, e.g. `https://acme.grafana.net`) |
+| Grafana | `service_account_token` | `GRAFANA_SERVICE_ACCOUNT_TOKEN` (service account token, `glsa_...`) |
 | GroupMe | `access_token` | `GROUPME_ACCESS_TOKEN` (Access Token from dev.groupme.com) |
 | GroupMe | `base_url` | `GROUPME_BASE_URL` (optional — default `https://api.groupme.com/v3`) |
 | Discord | `bot_token` | `DISCORD_BOT_TOKEN` (bot token from the Developer Portal; never a user token) |
@@ -533,6 +540,7 @@ Some integrations support OAuth flows through the web UI at `http://localhost:38
 | AWS | IAM Credentials | Set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` env vars, or uses default credential chain |
 | Metabase | MCP OAuth (PKCE) or API key | Web UI → metabase → Setup (Metabase URL, then Sign in with Metabase or the API key card), or set `METABASE_URL` with `METABASE_API_KEY` |
 | 1Password | Desktop app or service account token | Turn on Settings → Developer → Integrate with 1Password SDKs in the 1Password app and set `OP_ACCOUNT_NAME`, or create a service account on 1Password.com (Developer → Directory) and set `OP_SERVICE_ACCOUNT_TOKEN`; or use the setup page; enable explicitly |
+| Grafana | Service account token | Add a service account (Editor, or Viewer for read-only) with a token under Administration → Service accounts, then set `GRAFANA_URL` and `GRAFANA_SERVICE_ACCOUNT_TOKEN` or enter them in the web UI; enable explicitly |
 | GroupMe | Access Token | Copy the Access Token from [dev.groupme.com](https://dev.groupme.com) and set `GROUPME_ACCESS_TOKEN` or enter it in the web UI; enable explicitly |
 | Discord | Bot Token | Create a bot in the Discord Developer Portal, enable the Message Content intent, invite it to a server, and set `DISCORD_BOT_TOKEN` or enter it in the web UI; enable explicitly. See [Discord setup](docs/discord-setup.md) |
 | Paperless-ngx | API Token | Set `PAPERLESS_TOKEN` and `PAPERLESS_URL` env vars or enter in web UI |
