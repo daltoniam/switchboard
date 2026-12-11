@@ -115,3 +115,36 @@ func TestChromiumRenderer_NoBrowser(t *testing.T) {
 	_, err := NewChromiumRenderer(nil).Render(context.Background(), "graph TD", ThemeLight)
 	assert.ErrorContains(t, err, "no browser")
 }
+
+func TestChromiumRenderer_QueuedRenderObservesDeadline(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	browser := &stubBrowser{evaluate: func(_ *stubPage, expression string, _ ...any) (any, error) {
+		if expression == setupScript {
+			return true, nil
+		}
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		return map[string]any{"error": "invalid"}, nil
+	}}
+	renderer := NewChromiumRenderer(browser)
+	defer func() { _ = renderer.Close() }()
+	active := make(chan struct{})
+	go func() { defer close(active); _, _ = renderer.Render(context.Background(), "graph TD", ThemeLight) }()
+	<-started
+	defer func() { close(release); <-active }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	queued := make(chan error, 1)
+	go func() { _, err := renderer.Render(ctx, "graph TD", ThemeLight); queued <- err }()
+	select {
+	case err := <-queued:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(time.Second):
+		t.Error("queued render did not observe its deadline")
+	}
+}

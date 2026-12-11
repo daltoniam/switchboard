@@ -273,3 +273,31 @@ func TestDiagramKind(t *testing.T) {
 		assert.Equal(t, want, diagramKind(source))
 	}
 }
+
+type viewerChangedBeforeUpdate struct {
+	mcp.ConfigService
+}
+
+func (c viewerChangedBeforeUpdate) UpdateConfig(update func(*mcp.Config) error) error {
+	if err := mcp.UpdateConfig(c.ConfigService, func(cfg *mcp.Config) error {
+		cfg.Diagrams.OpenCommand = "new-viewer"
+		return nil
+	}); err != nil {
+		return err
+	}
+	return mcp.UpdateConfig(c.ConfigService, update)
+}
+
+func TestDiagramSettings_RemoteCannotRestoreStaleViewer(t *testing.T) {
+	fixture := newDiagramWebFixture(t)
+	require.NoError(t, mcp.UpdateConfig(fixture.cfg, func(cfg *mcp.Config) error {
+		cfg.Diagrams.OpenCommand = "old-viewer"
+		return nil
+	}))
+	fixture.web.services.Config = viewerChangedBeforeUpdate{fixture.cfg}
+	request := localForm("/diagrams/settings", url.Values{"retention_days": {"9"}, "open_command": {"old-viewer"}})
+	request.RemoteAddr = "10.0.0.5:4000"
+	response := fixture.serve(request)
+	assert.Contains(t, response.Header().Get("Location"), "error=")
+	assert.Equal(t, "new-viewer", fixture.cfg.Get().Diagrams.OpenCommand)
+}

@@ -73,10 +73,12 @@ async ({ source, theme, scale, maxSide, padding }) => {
   if (largest > maxSide) {
     factor = factor * maxSide / largest;
   }
+  const inset = Math.min(Math.floor((maxSide - 1) / 2), Math.round(padding * factor));
+  const contentLimit = maxSide - 2 * inset;
   svg.removeAttribute('style');
   svg.style.maxWidth = 'none';
-  svg.setAttribute('width', String(Math.ceil(width * factor)));
-  svg.setAttribute('height', String(Math.ceil(height * factor)));
-  frame.style.padding = Math.round(padding * factor) + 'px';
+  svg.setAttribute('width', String(Math.min(contentLimit, Math.ceil(width * factor))));
+  svg.setAttribute('height', String(Math.min(contentLimit, Math.ceil(height * factor))));
+  frame.style.padding = inset + 'px';
   return { error: '', line: 0 };
 }

@@ -75,6 +75,13 @@ func (s *Store) Save(rec Record, png []byte) (string, error) {
 		return "", fmt.Errorf("diagram: create store: %w", err)
 	}
 	path := s.pngPath(rec.ID)
+	for _, destination := range []string{path, s.metaPath(rec.ID)} {
+		if _, err := os.Lstat(destination); err == nil {
+			return "", fmt.Errorf("diagram: ID %s already exists: %w", rec.ID, fs.ErrExist)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("diagram: check destination: %w", err)
+		}
+	}
 	if err := writeFileAtomic(path, png); err != nil {
 		return "", err
 	}
@@ -128,6 +135,9 @@ func (s *Store) readMeta(id string) (Record, error) {
 	var rec Record
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return Record{}, fmt.Errorf("diagram: decode %s: %w", id, err)
+	}
+	if rec.ID != id || !validID(rec.ID) {
+		return Record{}, fmt.Errorf("diagram: metadata ID does not match filename %s", id)
 	}
 	return rec, nil
 }
@@ -195,6 +205,9 @@ func (s *Store) Delete(id string) error {
 }
 
 func (s *Store) deleteLocked(id string) error {
+	if !validID(id) {
+		return ErrNotFound
+	}
 	metaErr := os.Remove(s.metaPath(id))
 	pngErr := os.Remove(s.pngPath(id))
 	if errors.Is(metaErr, fs.ErrNotExist) && errors.Is(pngErr, fs.ErrNotExist) {

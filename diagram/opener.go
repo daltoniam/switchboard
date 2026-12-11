@@ -41,7 +41,7 @@ func (o *SystemOpener) Open(_ context.Context, path, command string) error {
 // placeholder or is appended as the last argument.
 func OpenCommand(goos, path, override string) (string, []string, error) {
 	if strings.TrimSpace(override) != "" {
-		parts, err := SplitCommand(override)
+		parts, err := splitCommand(goos, override)
 		if err != nil {
 			return "", nil, err
 		}
@@ -70,6 +70,10 @@ func OpenCommand(goos, path, override string) (string, []string, error) {
 // SplitCommand splits a command line into words. Single and double quotes
 // group words; a backslash escapes the next character outside single quotes.
 func SplitCommand(s string) ([]string, error) {
+	return splitCommand(runtime.GOOS, s)
+}
+
+func splitCommand(goos, s string) ([]string, error) {
 	var words []string
 	var cur strings.Builder
 	inWord := false
@@ -80,7 +84,7 @@ func SplitCommand(s string) ([]string, error) {
 		case escaped:
 			cur.WriteRune(r)
 			escaped = false
-		case r == '\\' && quote != '\'':
+		case r == '\\' && quote != '\'' && goos != "windows":
 			escaped = true
 			inWord = true
 		case quote != 0:

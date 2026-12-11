@@ -67,7 +67,7 @@ type ChromiumRenderer struct {
 	browser mcp.BrowserService
 	timeout time.Duration
 
-	mu      sync.Mutex
+	gate    chan struct{}
 	session mcp.BrowserSession
 	page    mcp.BrowserPage
 	loaded  bool
@@ -76,7 +76,7 @@ type ChromiumRenderer struct {
 
 // NewChromiumRenderer returns a renderer that opens tabs in browser.
 func NewChromiumRenderer(browser mcp.BrowserService) *ChromiumRenderer {
-	return &ChromiumRenderer{browser: browser, timeout: DefaultRenderTimeout}
+	return &ChromiumRenderer{browser: browser, timeout: DefaultRenderTimeout, gate: make(chan struct{}, 1)}
 }
 
 // Render validates source and renders it to a PNG. Invalid Mermaid text
@@ -91,8 +91,15 @@ func (r *ChromiumRenderer) Render(ctx context.Context, source string, theme Them
 		theme = ThemeLight
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	select {
+	case r.gate <- struct{}{}:
+		defer func() { <-r.gate }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("diagram: waiting to render: %w", ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if r.closed {
 		return nil, errors.New("diagram: renderer closed")
 	}
@@ -228,8 +235,8 @@ func (r *ChromiumRenderer) resetLocked() {
 
 // Close releases the browser tab. It is safe to call more than once.
 func (r *ChromiumRenderer) Close() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.gate <- struct{}{}
+	defer func() { <-r.gate }()
 	r.closed = true
 	r.resetLocked()
 	return nil

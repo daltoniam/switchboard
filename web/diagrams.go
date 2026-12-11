@@ -148,15 +148,11 @@ func (w *WebServer) handleDiagramSettingsSave(rw http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	// The open command runs programs on this computer, so only a browser on
-	// this computer may change it.
-	if openCommand != w.services.Config.Get().Diagrams.OpenCommand && !localBrowserRequest(r) {
-		redirectDiagrams(rw, r, diagramsPath, "error", "The open command can only be changed from a browser on this computer.")
-		return
-	}
-
 	w.configMu.Lock()
 	err := mcp.UpdateConfig(w.services.Config, func(cfg *mcp.Config) error {
+		if openCommand != cfg.Diagrams.OpenCommand && !localBrowserRequest(r) {
+			return errors.New("the open command can only be changed from a browser on this computer")
+		}
 		cfg.Diagrams = mcp.DiagramsConfig{
 			KeepForever:   keepForever,
 			RetentionDays: days,

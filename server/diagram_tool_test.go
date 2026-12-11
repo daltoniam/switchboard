@@ -122,6 +122,7 @@ func TestDisplayMermaid_Outputs(t *testing.T) {
 	})
 
 	t.Run("inline returns PNG image content", func(t *testing.T) {
+		previousOpens := len(opener.paths)
 		res := callDisplayMermaid(t, cs, map[string]any{"mermaid": "graph TD; A-->B", "output": "inline", "theme": "light"})
 		resp := decodeDisplayResponse(t, res)
 		assert.Equal(t, diagram.ThemeLight, resp.Theme)
@@ -129,7 +130,7 @@ func TestDisplayMermaid_Outputs(t *testing.T) {
 		img := res.Content[1].(*mcpsdk.ImageContent)
 		assert.Equal(t, "image/png", img.MIMEType)
 		assert.Equal(t, []byte("\x89PNG-light"), img.Data)
-		assert.Len(t, opener.paths, 1, "inline must not open a viewer")
+		assert.Len(t, opener.paths, previousOpens, "inline must not open a viewer")
 	})
 
 	t.Run("url returns hosted link", func(t *testing.T) {

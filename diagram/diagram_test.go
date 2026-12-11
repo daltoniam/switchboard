@@ -2,6 +2,7 @@ package diagram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -373,11 +374,58 @@ func TestSystemOpener_StartsCommand(t *testing.T) {
 
 	o.start = func(string, []string) error { return errors.New("not installed") }
 	assert.ErrorContains(t, o.Open(context.Background(), "/tmp/x.png", ""), "xdg-open")
-	assert.Error(t, o.Open(context.Background(), "/tmp/x.png", `"unterminated`))
+	o.start = func(string, []string) error {
+		t.Error("malformed command must not reach the launcher")
+		return nil
+	}
+	assert.ErrorContains(t, o.Open(context.Background(), "/tmp/x.png", `"unterminated`), "unterminated")
 }
 
 func TestDiagramsConfig_EffectiveRetentionDays(t *testing.T) {
 	assert.Equal(t, mcp.DefaultDiagramRetentionDays, mcp.DiagramsConfig{}.EffectiveRetentionDays())
 	assert.Equal(t, 7, mcp.DiagramsConfig{RetentionDays: 7}.EffectiveRetentionDays())
 	assert.Equal(t, 0, mcp.DiagramsConfig{KeepForever: true, RetentionDays: 7}.EffectiveRetentionDays())
+}
+
+func TestOpenCommand_PreservesWindowsPaths(t *testing.T) {
+	name, args, err := OpenCommand("windows", `C:\Pictures\one.png`, `"C:\Program Files\Viewer\viewer.exe" --profile "C:\User Files\settings" "{file}"`)
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Program Files\Viewer\viewer.exe`, name)
+	assert.Equal(t, []string{"--profile", `C:\User Files\settings`, `C:\Pictures\one.png`}, args)
+}
+
+func TestStore_DuplicatePreservesOriginal(t *testing.T) {
+	store := NewStore(t.TempDir())
+	id, err := NewID()
+	require.NoError(t, err)
+	path, err := store.Save(Record{ID: id, Title: "original"}, []byte("old"))
+	require.NoError(t, err)
+	_, err = store.Save(Record{ID: id, Title: "replacement"}, []byte("new"))
+	require.Error(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "old", string(data))
+	rec, err := store.Get(id)
+	require.NoError(t, err)
+	assert.Equal(t, "original", rec.Title)
+}
+
+func TestStore_PrunerIgnoresMismatchedMetadataID(t *testing.T) {
+	dir := t.TempDir()
+	store := NewStore(filepath.Join(dir, "diagrams"))
+	id, err := NewID()
+	require.NoError(t, err)
+	_, err = store.Save(Record{ID: id}, []byte("png"))
+	require.NoError(t, err)
+	target := filepath.Join(dir, "neighbor.png")
+	require.NoError(t, os.WriteFile(target, []byte("preserve"), 0600))
+	data, err := json.Marshal(Record{ID: "../neighbor"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(store.metaPath(id), data, 0600))
+	_, err = store.Get(id)
+	assert.Error(t, err)
+	count, err := store.PruneBefore(time.Now())
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	assert.FileExists(t, target)
 }
