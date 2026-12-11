@@ -249,3 +249,22 @@ type fakeBrowserSession struct{}
 func (s *fakeBrowserSession) AddCookies(context.Context, []mcp.BrowserCookie) error { return nil }
 func (s *fakeBrowserSession) NewPage(context.Context) (mcp.BrowserPage, error)      { return nil, nil }
 func (s *fakeBrowserSession) Close() error                                          { return nil }
+
+func TestLocalBaseURL(t *testing.T) {
+	tests := []struct {
+		host string
+		want string
+	}{
+		{host: "", want: "http://127.0.0.1:3847"},
+		{host: "0.0.0.0", want: "http://127.0.0.1:3847"},
+		{host: "::", want: "http://127.0.0.1:3847"},
+		{host: "127.0.0.1", want: "http://127.0.0.1:3847"},
+		{host: "::1", want: "http://[::1]:3847"},
+		{host: "switchboard.local", want: "http://switchboard.local:3847"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			assert.Equal(t, tt.want, localBaseURL(tt.host, 3847))
+		})
+	}
+}

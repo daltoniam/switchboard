@@ -109,6 +109,7 @@ type Server struct {
 	projectCatalog    *ProjectCatalogServer
 	projectWorkStore  *awm.Store
 	projectWorkWrites bool
+	diagrams          DiagramDisplayer
 }
 
 // baseInstructions is the default guidance sent to clients in the MCP
@@ -224,6 +225,9 @@ func New(services *mcp.Services, opts ...Option) *Server {
 	}
 
 	instructions := baseInstructions
+	if s.diagrams != nil {
+		instructions += " Call display_mermaid directly (not through execute) to show the user a Mermaid diagram."
+	}
 	if s.extraInstructions != "" {
 		instructions += " " + s.extraInstructions
 	}
@@ -453,6 +457,9 @@ Actions:
 	s.mcpServer.AddTool(sessionTool, s.handleSession)
 	s.mcpServer.AddTool(historyTool, s.handleHistory)
 	s.mcpServer.AddTool(pinTool, s.handlePin)
+	if s.diagrams != nil {
+		s.mcpServer.AddTool(displayMermaidTool(), s.handleDisplayMermaid)
+	}
 }
 
 func (s *Server) configureIntegrations() {

@@ -21,6 +21,7 @@ import (
 	"github.com/daltoniam/switchboard/browser"
 	"github.com/daltoniam/switchboard/config"
 	"github.com/daltoniam/switchboard/daemon"
+	"github.com/daltoniam/switchboard/diagram"
 	acpInt "github.com/daltoniam/switchboard/integrations/acp"
 	agentsInt "github.com/daltoniam/switchboard/integrations/agents"
 	"github.com/daltoniam/switchboard/integrations/aikido"
@@ -305,7 +306,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		if err != nil {
 			return nil, fmt.Errorf("browser service unavailable: %w", err)
 		}
-		log.Println("browser service ready — Amazon browser features enabled")
+		log.Println("browser service ready — Amazon and diagram rendering enabled")
 		return svc, nil
 	})
 	defer func() {
@@ -483,6 +484,19 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		}
 	}()
 
+	// display_mermaid renders in the shared headless browser and keeps its
+	// history under the config directory. The renderer closes before the
+	// browser (defers run in reverse order).
+	diagramRenderer := diagram.NewChromiumRenderer(browserSvc)
+	defer func() { _ = diagramRenderer.Close() }()
+	var diagramOpts []diagram.Option
+	if !stdioMode {
+		diagramOpts = append(diagramOpts, diagram.WithBaseURL(localBaseURL(listenHost, port)))
+	}
+	diagramSvc := diagram.NewService(diagram.NewStore(diagram.DefaultDir()), diagramRenderer,
+		func() mcp.DiagramsConfig { return cfgMgr.Get().Diagrams }, diagramOpts...)
+	diagramSvc.StartPruner(ctx, time.Hour)
+
 	// Create WASM runtime and loader (always — needed for live-reload from web UI).
 	cfg := cfgMgr.Get()
 	wasmCtx := context.Background()
@@ -532,7 +546,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 	metabase.SetConfigService(metabaseIntegration, cfgMgr)
 	amazon.SetBrowserService(amazonIntegration, browserSvc)
 
-	var serverOpts []server.Option
+	serverOpts := []server.Option{server.WithDiagrams(diagramSvc)}
 	if discoverAll {
 		serverOpts = append(serverOpts, server.WithDiscoverAll(true))
 	}
@@ -676,6 +690,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		web.WithConfigChangeHook(onConfigChange),
 		web.WithProjectCatalog(projectStore),
 		web.WithAWMStore(workStore),
+		web.WithDiagrams(diagramSvc),
 	)
 	mux.Handle("/", ws.Handler())
 
@@ -774,6 +789,16 @@ func (s *lazyBrowserService) Close() error {
 		return nil
 	}
 	return s.service.Close()
+}
+
+// localBaseURL returns the address a browser on this computer uses to reach
+// the web UI. Wildcard listen hosts are reached through loopback.
+func localBaseURL(listenHost string, port int) string {
+	host := listenHost
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, fmt.Sprint(port))
 }
 
 // metricsPath returns the on-disk path for persisted lifetime metrics.

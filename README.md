@@ -36,6 +36,7 @@ clients and integrations as this repo.
 - **~90% fewer tokens** via compaction, columnar reshape, and markdown rendering
 - **Any MCP client, any model** — Cursor, Claude Code, Codex, Windsurf, and others
 - **Bring your own integrations** with the Go `mcp.Integration` interface or Wasm plugins
+- **Mermaid diagrams** — agents call `display_mermaid` to validate a diagram, render a PNG in your light or dark theme, and open it, return it, or link to it ([docs](docs/diagrams.md))
 
 ## Installation
 
@@ -584,7 +585,7 @@ Install [air](https://github.com/air-verse/air) for live-reload during developme
 go install github.com/air-verse/air@latest
 ```
 
-Install the Playwright Chromium driver (optional — enables browser-based integrations):
+Install the Playwright Chromium driver (optional — enables browser-based integrations and `display_mermaid` rendering):
 
 ```bash
 go run github.com/mxschmitt/playwright-go/cmd/playwright install chromium

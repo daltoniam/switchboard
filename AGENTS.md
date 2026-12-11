@@ -85,6 +85,7 @@ Co-Authored-By: <agent model name> <noreply@anthropic.com>
 | [docs/markdown-rendering.md](docs/markdown-rendering.md) | Adding markdown rendering to an integration (decision framework, shared utilities, implementation checklist) |
 | [docs/web-ui.md](docs/web-ui.md) | Modifying the web config UI |
 | [docs/google-setup.md](docs/google-setup.md) | Unified Google Workspace OAuth setup (BYO client, token fan-out) |
+| [docs/diagrams.md](docs/diagrams.md) | The native `display_mermaid` tool, Chromium rendering, diagram history and settings |
 | [docs/dev-compose.md](docs/dev-compose.md) | Stacklane-compatible Docker Compose DEV stack (worktree isolation) |
 | [docs/automerge.md](docs/automerge.md) | Auto-merge gates for bot integration PRs, modes, weekly releases |
 

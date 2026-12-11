@@ -17,6 +17,7 @@ import (
 
 	mcp "github.com/daltoniam/switchboard"
 	"github.com/daltoniam/switchboard/awm"
+	"github.com/daltoniam/switchboard/diagram"
 	"github.com/daltoniam/switchboard/googleoauth"
 	"github.com/daltoniam/switchboard/integrations/ashby"
 	"github.com/daltoniam/switchboard/integrations/figma"
@@ -57,6 +58,7 @@ type WebServer struct {
 	wasmLoader      pluginLoader
 	catalog         project.Catalog
 	awmStore        *awm.Store
+	diagrams        *diagram.Service
 	onConfigChange  func()
 	configMu        sync.Mutex
 	oauthRandReader io.Reader
@@ -274,6 +276,8 @@ func (w *WebServer) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/work/agents/{agentID}", w.handleProjectAgentProfileDetail)
 	mux.HandleFunc("GET /projects/{id}/work/sessions", w.handleProjectWorkSessionsList)
 	mux.HandleFunc("GET /projects/{id}/work/sessions/{sessionID}", w.handleProjectWorkSessionDetail)
+
+	w.registerDiagramRoutes(mux)
 
 	mux.HandleFunc("GET /settings", w.handleSettings)
 	mux.HandleFunc("POST /settings", w.handleSettingsSave)
