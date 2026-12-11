@@ -1,8 +1,6 @@
 module github.com/daltoniam/switchboard
 
-go 1.27.0
-
-toolchain go1.27.4
+go 1.27.5
 
 require (
 	cloud.google.com/go/compute v1.54.0
@@ -56,8 +54,8 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/syndtr/goleveldb v1.0.0
 	github.com/tetratelabs/wazero v1.11.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
 	google.golang.org/api v0.264.0
 	google.golang.org/grpc v1.83.2
@@ -180,7 +178,7 @@ require (
 	github.com/go-faster/city v1.0.1 // indirect
 	github.com/go-faster/errors v0.7.1 // indirect
 	github.com/go-fed/httpsig v1.1.0 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/errors v0.22.6 // indirect

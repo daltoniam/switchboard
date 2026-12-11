@@ -79,6 +79,22 @@ func TestProjectCatalogConfig_ExplicitDisable(t *testing.T) {
 	assert.False(t, mcp.ProjectCatalogWritesEnabled(m.cfg.ProjectCatalog))
 }
 
+func TestLoad_PreservesDiagramSettings(t *testing.T) {
+	m, path := newTestManager(t)
+	want := mcp.DiagramsConfig{KeepForever: true, RetentionDays: 14, OpenCommand: "open -a Preview"}
+	data, err := json.MarshalIndent(&mcp.Config{Diagrams: want}, "", "  ")
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"keep_forever": true`)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	require.NoError(t, m.Load())
+	assert.Equal(t, want, m.cfg.Diagrams)
+
+	empty, err := json.Marshal(&mcp.Config{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(empty), "diagrams", "unset diagram settings stay out of the file")
+}
+
 func TestLoad_PreservesSpecImports(t *testing.T) {
 	m, path := newTestManager(t)
 

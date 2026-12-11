@@ -949,6 +949,7 @@ func mergeWithDefaults(file *mcp.Config) *mcp.Config {
 	cfg.ShowDollarEstimate = file.ShowDollarEstimate
 	cfg.DollarsPerMTokInput = file.DollarsPerMTokInput
 	cfg.ProjectCatalog = file.ProjectCatalog
+	cfg.Diagrams = file.Diagrams
 	if file.Integrations == nil {
 		return cfg
 	}

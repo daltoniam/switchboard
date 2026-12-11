@@ -171,6 +171,17 @@ func (pg *page) Screenshot(_ context.Context) ([]byte, error) {
 	return data, nil
 }
 
+func (pg *page) ScreenshotElement(_ context.Context, selector string) ([]byte, error) {
+	data, err := pg.p.Locator(selector).First().Screenshot(playwright.LocatorScreenshotOptions{
+		Type:       playwright.ScreenshotTypePng,
+		Animations: playwright.ScreenshotAnimationsDisabled,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("browser: screenshot %s: %w", selector, err)
+	}
+	return data, nil
+}
+
 func (pg *page) Evaluate(_ context.Context, expression string, args ...any) (any, error) {
 	result, err := pg.p.Evaluate(expression, args...)
 	if err != nil {

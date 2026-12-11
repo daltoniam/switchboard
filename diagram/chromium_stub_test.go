@@ -1,0 +1,117 @@
+package diagram
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	mcp "github.com/daltoniam/switchboard"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type stubBrowser struct {
+	mu       sync.Mutex
+	sessions int
+	pages    []*stubPage
+	evaluate func(p *stubPage, expression string, args ...any) (any, error)
+}
+
+func (b *stubBrowser) NewSession(context.Context) (mcp.BrowserSession, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sessions++
+	return &stubSession{browser: b}, nil
+}
+
+func (b *stubBrowser) Close() error { return nil }
+
+type stubSession struct{ browser *stubBrowser }
+
+func (s *stubSession) AddCookies(context.Context, []mcp.BrowserCookie) error { return nil }
+func (s *stubSession) Close() error                                          { return nil }
+func (s *stubSession) NewPage(context.Context) (mcp.BrowserPage, error) {
+	p := &stubPage{browser: s.browser, closed: make(chan struct{})}
+	s.browser.mu.Lock()
+	s.browser.pages = append(s.browser.pages, p)
+	s.browser.mu.Unlock()
+	return p, nil
+}
+
+type stubPage struct {
+	browser   *stubBrowser
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (p *stubPage) Navigate(context.Context, string) error             { return nil }
+func (p *stubPage) Fill(context.Context, string, string) error         { return nil }
+func (p *stubPage) Click(context.Context, string) error                { return nil }
+func (p *stubPage) SelectOption(context.Context, string, string) error { return nil }
+func (p *stubPage) InnerText(context.Context, string) (string, error)  { return "", nil }
+func (p *stubPage) InnerHTML(context.Context, string) (string, error)  { return "", nil }
+func (p *stubPage) Content(context.Context) (string, error)            { return "", nil }
+func (p *stubPage) WaitForSelector(context.Context, string) error      { return nil }
+func (p *stubPage) Screenshot(context.Context) ([]byte, error)         { return nil, nil }
+func (p *stubPage) ScreenshotElement(context.Context, string) ([]byte, error) {
+	return nil, errors.New("no capture in stub")
+}
+func (p *stubPage) Evaluate(_ context.Context, expression string, args ...any) (any, error) {
+	return p.browser.evaluate(p, expression, args...)
+}
+func (p *stubPage) Close() error {
+	p.closeOnce.Do(func() { close(p.closed) })
+	return nil
+}
+
+func TestChromiumRenderer_TimeoutClosesTabAndRecovers(t *testing.T) {
+	var hang atomic.Bool
+	hang.Store(true)
+	browser := &stubBrowser{}
+	browser.evaluate = func(p *stubPage, expression string, _ ...any) (any, error) {
+		if expression == setupScript {
+			return true, nil
+		}
+		if hang.Load() {
+			<-p.closed
+			return nil, errors.New("target closed")
+		}
+		return map[string]any{"error": "Parse error on line 4:\nbad", "line": float64(4)}, nil
+	}
+	renderer := NewChromiumRenderer(browser)
+	defer func() { _ = renderer.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := renderer.Render(ctx, "graph TD", ThemeLight)
+	require.ErrorContains(t, err, "timed out")
+	select {
+	case <-browser.pages[0].closed:
+	case <-time.After(time.Second):
+		t.Fatal("timed out render must close the tab")
+	}
+
+	hang.Store(false)
+	_, err = renderer.Render(context.Background(), "graph TD", ThemeDark)
+	var verr *ValidationError
+	require.ErrorAs(t, err, &verr)
+	assert.Equal(t, 4, verr.Line)
+	assert.Equal(t, 2, browser.sessions, "a fresh tab is opened after a timeout")
+
+	_, err = renderer.Render(context.Background(), "graph TD", ThemeDark)
+	require.ErrorAs(t, err, &verr)
+	assert.Equal(t, 2, browser.sessions, "validation errors keep the warm tab")
+
+	require.NoError(t, renderer.Close())
+	require.NoError(t, renderer.Close())
+	_, err = renderer.Render(context.Background(), "graph TD", ThemeDark)
+	assert.ErrorContains(t, err, "closed")
+}
+
+func TestChromiumRenderer_NoBrowser(t *testing.T) {
+	_, err := NewChromiumRenderer(nil).Render(context.Background(), "graph TD", ThemeLight)
+	assert.ErrorContains(t, err, "no browser")
+}

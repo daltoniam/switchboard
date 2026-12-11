@@ -35,7 +35,9 @@ type uiApp struct {
 	stop    func()
 }
 
-func newUIApp(t *testing.T) *uiApp {
+// newUIApp starts the development binary with an isolated HOME. Each setup
+// function runs against that HOME before the first start.
+func newUIApp(t *testing.T, setup ...func(home string)) *uiApp {
 	t.Helper()
 	binary := os.Getenv("SWITCHBOARD_UI_BINARY")
 	if binary == "" {
@@ -47,6 +49,9 @@ func newUIApp(t *testing.T) *uiApp {
 	require.NoError(t, err, "build the development binary before running UI tests")
 	require.False(t, info.IsDir())
 	app := &uiApp{testing: t, binary: absolute, home: t.TempDir()}
+	for _, prepare := range setup {
+		prepare(app.home)
+	}
 	app.start()
 	t.Cleanup(func() { app.stop() })
 	return app
