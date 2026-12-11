@@ -264,6 +264,7 @@ func TestDiagramDetail_ImageOpenDelete(t *testing.T) {
 
 func TestDiagramKind(t *testing.T) {
 	tests := map[string]string{
+		"%%{init: {\n  \"theme\": \"dark\"\n}}%%\nflowchart LR": "flowchart LR",
 		"flowchart LR\nA-->B":                             "flowchart LR",
 		"---\ntitle: Hi\n---\n%% note\n\nsequenceDiagram": "sequenceDiagram",
 		"   ":                         "Mermaid diagram",

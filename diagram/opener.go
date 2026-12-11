@@ -79,7 +79,28 @@ func splitCommand(goos, s string) ([]string, error) {
 	inWord := false
 	var quote rune
 	escaped := false
-	for _, r := range s {
+	chars := []rune(s)
+	for index := 0; index < len(chars); index++ {
+		r := chars[index]
+		if goos == "windows" && r == '\\' && quote != '\'' {
+			end := index + 1
+			for end < len(chars) && chars[end] == '\\' {
+				end++
+			}
+			count := end - index
+			if end < len(chars) && chars[end] == '"' {
+				cur.WriteString(strings.Repeat(`\`, count/2))
+				if count%2 != 0 {
+					cur.WriteRune('"')
+					end++
+				}
+			} else {
+				cur.WriteString(strings.Repeat(`\`, count))
+			}
+			inWord = true
+			index = end - 1
+			continue
+		}
 		switch {
 		case escaped:
 			cur.WriteRune(r)

@@ -153,9 +153,8 @@ func TestUIDiagrams(t *testing.T) {
 
 	require.NoError(t, items.Nth(1).Locator("a").Click())
 	uiText(t, page.Locator("#diagram-source"), "Agent->>Switchboard: display_mermaid")
-	naturalWidth, err := page.Locator("#diagram-image").Evaluate("img => img.naturalWidth", nil)
-	require.NoError(t, err)
-	require.NotZero(t, naturalWidth, "detail page must load the PNG")
+	_, err = page.WaitForFunction(`() => (document.getElementById("diagram-image")?.naturalWidth ?? 0) > 0`, nil)
+	require.NoError(t, err, "detail page must load the PNG")
 	uiCapture(t, page, "diagram-detail-desktop")
 	require.NoError(t, page.SetViewportSize(390, 844))
 	uiCapture(t, page, "diagram-detail-mobile")

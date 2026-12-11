@@ -458,3 +458,9 @@ func TestStore_ConcurrentDuplicateKeepsFilesTogether(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, rec.Title, string(data))
 }
+
+func TestOpenCommand_WindowsEscapedQuotes(t *testing.T) {
+	_, args, err := OpenCommand("windows", `C:\one.png`, `viewer.exe --title "say \"hi\"" --json "{\"key\":1}" --dir "C:\User Files\\" {file}`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--title", `say "hi"`, "--json", `{"key":1}`, "--dir", `C:\User Files\`, `C:\one.png`}, args)
+}

@@ -69,13 +69,21 @@ func diagramSummary(rec diagram.Record) pages.DiagramSummary {
 // as "flowchart LR"), skipping front matter, directives, and comments.
 func diagramKind(source string) string {
 	inFrontMatter := false
+	inDirective := false
 	for i, line := range strings.Split(source, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "---" && (i == 0 || inFrontMatter) {
 			inFrontMatter = !inFrontMatter
 			continue
 		}
-		if inFrontMatter || line == "" || strings.HasPrefix(line, "%%") {
+		if inFrontMatter {
+			continue
+		}
+		if inDirective || strings.HasPrefix(line, "%%{") {
+			inDirective = !strings.Contains(line, "}%%")
+			continue
+		}
+		if line == "" || strings.HasPrefix(line, "%%") {
 			continue
 		}
 		const maxLen = 60
