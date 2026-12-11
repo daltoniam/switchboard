@@ -106,7 +106,11 @@ func splitCommand(goos, s string) ([]string, error) {
 			cur.WriteRune(r)
 			escaped = false
 		case r == '\\' && quote != '\'' && goos != "windows":
-			escaped = true
+			if quote == '"' && (index+1 == len(chars) || !strings.ContainsRune("\"\\$`\n", chars[index+1])) {
+				cur.WriteRune(r)
+			} else {
+				escaped = true
+			}
 			inWord = true
 		case quote != 0:
 			if r == quote {

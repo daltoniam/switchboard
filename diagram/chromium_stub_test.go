@@ -71,6 +71,7 @@ func TestChromiumRenderer_TimeoutClosesTabAndRecovers(t *testing.T) {
 	var hang atomic.Bool
 	hang.Store(true)
 	started := make(chan struct{})
+	release := make(chan struct{})
 	browser := &stubBrowser{}
 	browser.evaluate = func(p *stubPage, expression string, _ ...any) (any, error) {
 		if expression == setupScript {
@@ -78,13 +79,19 @@ func TestChromiumRenderer_TimeoutClosesTabAndRecovers(t *testing.T) {
 		}
 		if hang.Load() {
 			close(started)
-			<-p.closed
+			select {
+			case <-p.closed:
+			case <-release:
+			}
 			return nil, errors.New("target closed")
 		}
 		return map[string]any{"error": "Parse error on line 4:\nbad", "line": float64(4)}, nil
 	}
 	renderer := NewChromiumRenderer(browser)
-	defer func() { _ = renderer.Close() }()
+	defer func() {
+		close(release)
+		_ = renderer.Close()
+	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -96,8 +103,13 @@ func TestChromiumRenderer_TimeoutClosesTabAndRecovers(t *testing.T) {
 		t.Fatal("render did not reach evaluation")
 	}
 	cancel()
-	err := <-done
-	require.ErrorIs(t, err, context.Canceled)
+	var err error
+	select {
+	case err = <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("canceled render did not return")
+	}
 	select {
 	case <-browser.pages[0].closed:
 	case <-time.After(time.Second):

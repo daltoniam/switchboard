@@ -464,3 +464,31 @@ func TestOpenCommand_WindowsEscapedQuotes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"--title", `say "hi"`, "--json", `{"key":1}`, "--dir", `C:\User Files\`, `C:\one.png`}, args)
 }
+
+func TestOpenCommand_QuotedUnixArgumentsPreserveLiteralBackslashes(t *testing.T) {
+	_, args, err := OpenCommand("linux", "/tmp/one.png", `wine "C:\Program Files\Viewer\viewer.exe" "say \"hi\"" {file}`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{`C:\Program Files\Viewer\viewer.exe`, `say "hi"`, "/tmp/one.png"}, args)
+}
+
+func TestStore_PrunerRejectsAnotherRecordsID(t *testing.T) {
+	store := NewStore(t.TempDir())
+	first, err := NewID()
+	require.NoError(t, err)
+	second, err := NewID()
+	require.NoError(t, err)
+	now := time.Now()
+	_, err = store.Save(Record{ID: first}, []byte("first"))
+	require.NoError(t, err)
+	secondPath, err := store.Save(Record{ID: second, CreatedAt: now}, []byte("second"))
+	require.NoError(t, err)
+	metadata, err := json.Marshal(Record{ID: second})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(store.metaPath(first), metadata, 0600))
+	_, err = store.Get(first)
+	require.Error(t, err)
+	count, err := store.PruneBefore(now)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	assert.FileExists(t, secondPath)
+}
