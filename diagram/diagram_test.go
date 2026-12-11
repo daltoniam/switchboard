@@ -492,3 +492,26 @@ func TestStore_PrunerRejectsAnotherRecordsID(t *testing.T) {
 	assert.Zero(t, count)
 	assert.FileExists(t, secondPath)
 }
+
+func TestStore_PruneCanRetryFailedPNGRemoval(t *testing.T) {
+	store := NewStore(t.TempDir())
+	id, err := NewID()
+	require.NoError(t, err)
+	path, err := store.Save(Record{ID: id}, []byte("png"))
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Mkdir(path, 0700))
+	child := filepath.Join(path, "blocked")
+	require.NoError(t, os.WriteFile(child, nil, 0600))
+	count, err := store.PruneBefore(time.Now())
+	require.Error(t, err)
+	assert.Zero(t, count)
+	_, err = store.Get(id)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(child))
+	count, err = store.PruneBefore(time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	_, err = store.Get(id)
+	assert.ErrorIs(t, err, ErrNotFound)
+}

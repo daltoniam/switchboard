@@ -162,8 +162,14 @@ func TestChromiumRenderer_QueuedRenderObservesDeadline(t *testing.T) {
 	defer func() { _ = renderer.Close() }()
 	active := make(chan struct{})
 	go func() { defer close(active); _, _ = renderer.Render(context.Background(), "graph TD", ThemeLight) }()
-	<-started
-	defer func() { close(release); <-active }()
+	defer close(release)
+	select {
+	case <-started:
+	case <-active:
+		t.Fatal("active render exited before evaluation")
+	case <-time.After(5 * time.Second):
+		t.Fatal("active render did not reach evaluation")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	queued := make(chan error, 1)

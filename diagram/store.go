@@ -208,15 +208,16 @@ func (s *Store) deleteLocked(id string) error {
 	if !validID(id) {
 		return ErrNotFound
 	}
-	metaErr := os.Remove(s.metaPath(id))
 	pngErr := os.Remove(s.pngPath(id))
+	if pngErr != nil && !errors.Is(pngErr, fs.ErrNotExist) {
+		return fmt.Errorf("diagram: delete PNG %s: %w", id, pngErr)
+	}
+	metaErr := os.Remove(s.metaPath(id))
 	if errors.Is(metaErr, fs.ErrNotExist) && errors.Is(pngErr, fs.ErrNotExist) {
 		return ErrNotFound
 	}
-	for _, err := range []error{metaErr, pngErr} {
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("diagram: delete %s: %w", id, err)
-		}
+	if metaErr != nil && !errors.Is(metaErr, fs.ErrNotExist) {
+		return fmt.Errorf("diagram: delete metadata %s: %w", id, metaErr)
 	}
 	return nil
 }
