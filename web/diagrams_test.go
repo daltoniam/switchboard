@@ -266,8 +266,9 @@ func TestDiagramKind(t *testing.T) {
 	tests := map[string]string{
 		"flowchart LR\nA-->B":                             "flowchart LR",
 		"---\ntitle: Hi\n---\n%% note\n\nsequenceDiagram": "sequenceDiagram",
-		"   ":                   "Mermaid diagram",
-		strings.Repeat("x", 80): strings.Repeat("x", 60) + "…",
+		"   ":                         "Mermaid diagram",
+		strings.Repeat("x", 80):       strings.Repeat("x", 60) + "…",
+		"A" + strings.Repeat("界", 60): "A" + strings.Repeat("界", 59) + "…",
 	}
 	for source, want := range tests {
 		assert.Equal(t, want, diagramKind(source))

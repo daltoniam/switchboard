@@ -103,7 +103,12 @@ func TestChromiumRenderer_TimeoutClosesTabAndRecovers(t *testing.T) {
 
 	_, err = renderer.Render(context.Background(), "graph TD", ThemeDark)
 	require.ErrorAs(t, err, &verr)
-	assert.Equal(t, 2, browser.sessions, "validation errors keep the warm tab")
+	require.Len(t, browser.pages, 2, "validation errors keep the warm tab")
+	select {
+	case <-browser.pages[1].closed:
+		t.Fatal("validation error closed the warm tab")
+	default:
+	}
 
 	require.NoError(t, renderer.Close())
 	require.NoError(t, renderer.Close())

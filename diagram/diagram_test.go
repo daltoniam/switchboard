@@ -429,3 +429,32 @@ func TestStore_PrunerIgnoresMismatchedMetadataID(t *testing.T) {
 	assert.Zero(t, count)
 	assert.FileExists(t, target)
 }
+
+func TestStore_ConcurrentDuplicateKeepsFilesTogether(t *testing.T) {
+	dir := t.TempDir()
+	id, err := NewID()
+	require.NoError(t, err)
+	start := make(chan struct{})
+	outcomes := make(chan error, 2)
+	for _, name := range []string{"first", "second"} {
+		go func() {
+			<-start
+			_, err := NewStore(dir).Save(Record{ID: id, Title: name}, []byte(name))
+			outcomes <- err
+		}()
+	}
+	close(start)
+	first, second := <-outcomes, <-outcomes
+	if first == nil {
+		require.ErrorIs(t, second, os.ErrExist)
+	} else {
+		require.ErrorIs(t, first, os.ErrExist)
+		require.NoError(t, second)
+	}
+	store := NewStore(dir)
+	rec, err := store.Get(id)
+	require.NoError(t, err)
+	data, err := os.ReadFile(store.pngPath(id))
+	require.NoError(t, err)
+	assert.Equal(t, rec.Title, string(data))
+}

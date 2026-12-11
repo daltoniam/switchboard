@@ -79,8 +79,12 @@ func diagramKind(source string) string {
 			continue
 		}
 		const maxLen = 60
-		if len(line) > maxLen {
-			line = line[:maxLen] + "…"
+		count := 0
+		for index := range line {
+			if count == maxLen {
+				return line[:index] + "…"
+			}
+			count++
 		}
 		return line
 	}

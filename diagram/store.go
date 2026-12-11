@@ -107,8 +107,8 @@ func writeFileAtomic(path string, data []byte) error {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("diagram: write %s: %w", filepath.Base(path), err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := os.Link(tmpName, path); err != nil {
 		return fmt.Errorf("diagram: write %s: %w", filepath.Base(path), err)
 	}
 	return nil
