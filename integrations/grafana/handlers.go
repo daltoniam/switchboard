@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -56,6 +57,9 @@ func objectArg(args map[string]any, key string) (map[string]any, error) {
 		var obj map[string]any
 		if err := dec.Decode(&obj); err != nil || obj == nil {
 			return nil, fmt.Errorf("grafana: %s must be a JSON object", key)
+		}
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("grafana: %s must be a single JSON object", key)
 		}
 		return obj, nil
 	default:

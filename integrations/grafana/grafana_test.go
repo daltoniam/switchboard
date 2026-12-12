@@ -208,7 +208,7 @@ func TestSearchDashboards_DefaultLimit(t *testing.T) {
 }
 
 func TestSearchDashboards_BadLimit(t *testing.T) {
-	g := newTestClient(t, func(http.ResponseWriter, *http.Request) { t.Fatal("must not call Grafana") })
+	g := newTestClient(t, mustNotCall(t))
 	result := execute(t, g, "grafana_search_dashboards", map[string]any{"limit": 9000})
 	assert.True(t, result.IsError)
 	assert.Contains(t, result.Data, "limit must be between 1 and 5000")
@@ -225,7 +225,7 @@ func TestGetDashboard(t *testing.T) {
 }
 
 func TestGetDashboard_RequiresUID(t *testing.T) {
-	g := newTestClient(t, func(http.ResponseWriter, *http.Request) { t.Fatal("must not call Grafana") })
+	g := newTestClient(t, mustNotCall(t))
 	result := execute(t, g, "grafana_get_dashboard", map[string]any{"uid": " "})
 	assert.True(t, result.IsError)
 	assert.Contains(t, result.Data, "uid is required")
@@ -336,6 +336,8 @@ func TestSaveDashboard_Rejects(t *testing.T) {
 		{"missing dashboard", map[string]any{}, "dashboard is required"},
 		{"invalid JSON string", map[string]any{"dashboard": "{nope"}, "dashboard must be a JSON object"},
 		{"array", map[string]any{"dashboard": []any{}}, "dashboard must be a JSON object"},
+		{"two JSON objects", map[string]any{"dashboard": `{"title":"A"}{"title":"B"}`}, "dashboard must be a single JSON object"},
+		{"trailing garbage", map[string]any{"dashboard": `{"title":"A"} garbage`}, "dashboard must be a single JSON object"},
 		{"no title", map[string]any{"dashboard": map[string]any{"uid": "x"}}, "dashboard needs a title"},
 		{"exported without inputs", map[string]any{"dashboard": inputsDash}, "pass inputs with a value for DS_LOKI, DS_PROMETHEUS"},
 		{"missing one input", map[string]any{"dashboard": inputsDash, "inputs": map[string]any{"DS_PROMETHEUS": "p"}}, "pass inputs with a value for DS_LOKI"},
@@ -345,7 +347,7 @@ func TestSaveDashboard_Rejects(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newTestClient(t, func(http.ResponseWriter, *http.Request) { t.Fatal("must not call Grafana") })
+			g := newTestClient(t, mustNotCall(t))
 			result := execute(t, g, "grafana_save_dashboard", tc.args)
 			assert.True(t, result.IsError)
 			assert.Contains(t, result.Data, tc.want)
@@ -517,6 +519,7 @@ func TestQueryDatasource_Rejects(t *testing.T) {
 		{"no datasource", map[string]any{"expr": "up"}, "datasource_uid is required"},
 		{"no expr or query", map[string]any{"datasource_uid": "prom"}, "expr or query is required"},
 		{"bad query JSON", map[string]any{"datasource_uid": "prom", "query": "{x"}, "query must be a JSON object"},
+		{"trailing query data", map[string]any{"datasource_uid": "prom", "query": `{"expr":"up"} x`}, "query must be a single JSON object"},
 		{"too many points", map[string]any{"datasource_uid": "prom", "expr": "up", "max_data_points": 5000}, "max_data_points must be between 1 and 2000"},
 		{"negative interval", map[string]any{"datasource_uid": "prom", "expr": "up", "interval_ms": -1}, "interval_ms must be 0 or more"},
 		{"points override in query", map[string]any{"datasource_uid": "prom", "query": map[string]any{"maxDataPoints": 1000000}}, "set maxDataPoints with max_data_points"},
@@ -524,7 +527,7 @@ func TestQueryDatasource_Rejects(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newTestClient(t, func(http.ResponseWriter, *http.Request) { t.Fatal("must not call Grafana") })
+			g := newTestClient(t, mustNotCall(t))
 			result := execute(t, g, "grafana_query_datasource", tc.args)
 			assert.True(t, result.IsError)
 			assert.Contains(t, result.Data, tc.want)
@@ -816,7 +819,7 @@ func TestErrors_OversizedErrorBodyKeepsRetryClassification(t *testing.T) {
 func TestPaging_RejectsNegativePage(t *testing.T) {
 	for _, tool := range []mcp.ToolName{"grafana_search_dashboards", "grafana_list_folders"} {
 		t.Run(string(tool), func(t *testing.T) {
-			g := newTestClient(t, func(http.ResponseWriter, *http.Request) { t.Error("must not call Grafana") })
+			g := newTestClient(t, mustNotCall(t))
 			result := execute(t, g, tool, map[string]any{"page": -1})
 			assert.True(t, result.IsError)
 			assert.Contains(t, result.Data, "page must be 1 or more")
@@ -852,4 +855,11 @@ func TestSaveDashboard_StoredDashboardWithoutIDSendsNoID(t *testing.T) {
 	result := execute(t, g, "grafana_save_dashboard", map[string]any{"dashboard": map[string]any{"uid": "svc", "title": "S", "id": 5}})
 	require.False(t, result.IsError, result.Data)
 	assert.True(t, posted.Load())
+}
+
+func mustNotCall(t *testing.T) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("must not call Grafana")
+		w.WriteHeader(http.StatusInternalServerError)
+	}
 }
