@@ -130,6 +130,7 @@ func TestFetchTextFormats(t *testing.T) {
 		{"body fallback", "application/xhtml+xml", "<header>noise</header><p>alpha<br>beta", "alpha\nbeta"},
 		{"article", "text/html", "before<article><h2> Steps </h2><!--pre--><ol><li>one<li>two</ol></article>after", "## Steps\n1. one\n2. two"},
 		{"articles", "text/html", "<article>A</article><article>B</article>", "A\nB"},
+		{"bang before link", "text/html", `!<a href="https://example.org/page">open</a>`, `\![open](https://example.org/page)`},
 		{"literal markdown", "text/html", `<p>[example](https://example.org) *stars* _under_ &lt;b&gt;</p>`, `\[example\](https://example.org) \*stars\* \_under\_ \<b\>`},
 		{"image alt", "text/html", `<img alt="[x] *literal*">`, `\[x\] \*literal\*`},
 		{"ordinary punctuation", "text/html", `<p>1.2.3</p><p>-4</p><p>.env</p>`, "1.2.3\n-4\n.env"},
