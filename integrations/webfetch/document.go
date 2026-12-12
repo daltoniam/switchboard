@@ -148,8 +148,14 @@ func (d document) page(start, length int) (mcp.Markdown, error) {
 		return "", fmt.Errorf("start_index is outside the available body (%d characters)", index)
 	}
 
+	// Reserve room above maxBody for the URL, three 512-byte metadata lines,
+	// labels and both notices. Keep the bound even for synthetic documents.
+	source := d.source
+	if len(source) > maxURL {
+		source = strings.ToValidUTF8(source[:maxURL-3], "") + "…"
+	}
 	b := markdown.NewBuilder()
-	b.Raw("Source: " + d.source + "\nFetched: " + time.Now().UTC().Format(time.RFC3339) + "\n")
+	b.Raw("Source: " + source + "\nFetched: " + time.Now().UTC().Format(time.RFC3339) + "\n")
 	b.Raw("Content-Type: " + shortLine(d.media) + "\n")
 	if d.title != "" {
 		b.Raw("Title: " + shortLine(d.title) + "\n")

@@ -180,12 +180,14 @@ type htmlText struct {
 	afterMarker  bool
 	heading      bool
 	leadingSpace bool
-	lineDigits   string // possible ordered-list prefix split across inline nodes
+	inline       strings.Builder
+	inlineCode   bool
 }
 
 func (d *document) render(root *html.Node, base *url.URL) {
 	r := htmlText{base: base}
 	r.node(root, false, "")
+	r.flush()
 	d.body = strings.TrimSpace(r.String())
 	// Absolute links can expand well beyond the size of the input HTML.
 	if len(d.body) > maxSource {
@@ -195,7 +197,6 @@ func (d *document) render(root *html.Node, base *url.URL) {
 }
 
 func (r *htmlText) write(s string) {
-	r.lineDigits = ""
 	if r.afterMarker {
 		r.WriteByte(' ')
 		r.afterMarker = false
@@ -216,7 +217,29 @@ var (
 	blockMarker = regexp.MustCompile(`^(?:(\d{1,9})[.)]|#{1,6}|\+|-+|=+)(?: |$)`)
 )
 
+// Buffer consecutive runs of visible text or code. Inline wrappers and skipped
+// nodes must not split Markdown markers, character references or delimiters.
 func (r *htmlText) text(s string) {
+	if s == "" {
+		return
+	}
+	if r.inlineCode {
+		r.flush()
+	}
+	r.inline.WriteString(s)
+}
+
+func (r *htmlText) flush() {
+	if r.inline.Len() == 0 {
+		return
+	}
+	s := r.inline.String()
+	r.inline.Reset()
+	if r.inlineCode {
+		r.inlineCode = false
+		r.writeCode(s, true)
+		return
+	}
 	trimmed := strings.TrimSpace(s)
 	if r.separator == "" && len(strings.TrimLeftFunc(s, unicode.IsSpace)) < len(s) {
 		r.separator = " "
@@ -225,24 +248,15 @@ func (r *htmlText) text(s string) {
 		return
 	}
 	text := escapeEntities(literalText.Replace(strings.Join(strings.Fields(trimmed), " ")))
-	prefix := r.lineDigits
-	if r.separator != "" {
-		prefix = ""
-	}
-	var digits string
 	if r.heading {
 		text = strings.ReplaceAll(text, "#", `\#`)
-	} else if prefix != "" || r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
-		line := prefix + text
-		if match := blockMarker.FindStringSubmatch(line); match != nil {
-			pos := len(match[1]) - len(prefix)
+	} else if r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
+		if match := blockMarker.FindStringSubmatch(text); match != nil {
+			pos := len(match[1])
 			text = text[:pos] + `\` + text[pos:]
-		} else if len(line) <= 9 && strings.Trim(line, "0123456789") == "" {
-			digits = line
 		}
 	}
 	r.write(text)
-	r.lineDigits = digits
 	if len(strings.TrimRightFunc(s, unicode.IsSpace)) < len(s) {
 		r.separator = " "
 	}
@@ -267,24 +281,25 @@ func codeText(b *strings.Builder, n *html.Node) {
 	}
 }
 
-func visibleCode(n *html.Node) bool {
-	return n != nil && n.Type == html.ElementNode && n.Data == "code" && !hidden(n)
+func (r *htmlText) code(n *html.Node) {
+	var b strings.Builder
+	codeText(&b, n)
+	if n.Data == "pre" {
+		r.flush()
+		r.writeCode(b.String(), false)
+		return
+	}
+	if b.Len() == 0 {
+		return
+	}
+	if !r.inlineCode {
+		r.flush()
+		r.inlineCode = true
+	}
+	r.inline.WriteString(b.String())
 }
 
-func (r *htmlText) code(n *html.Node) {
-	// Adjacent inline spans need one delimiter pair, sized for the combined text.
-	var b strings.Builder
-	if n.Data == "code" {
-		if visibleCode(n.PrevSibling) {
-			return
-		}
-		for c := n; visibleCode(c); c = c.NextSibling {
-			codeText(&b, c)
-		}
-	} else {
-		codeText(&b, n)
-	}
-	s := b.String()
+func (r *htmlText) writeCode(s string, inline bool) {
 	longest, run := 0, 0
 	for _, c := range s {
 		if c == '`' {
@@ -294,10 +309,7 @@ func (r *htmlText) code(n *html.Node) {
 			run = 0
 		}
 	}
-	if n.Data == "code" {
-		if s == "" {
-			return
-		}
+	if inline {
 		s = strings.ReplaceAll(s, "\n", " ")
 		delim := strings.Repeat("`", longest+1)
 		if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") || (strings.HasPrefix(s, " ") && strings.HasSuffix(s, " ") && strings.TrimSpace(s) != "") {
@@ -339,8 +351,10 @@ func (r *htmlText) linkLabel(n *html.Node) (card bool) {
 		case "div", "p", "section", "article", "header", "h1", "h2", "h3", "h4", "h5", "h6", "li", "br", "pre", "figure", "figcaption", "td", "th",
 			"address", "details", "summary", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "caption", "hr", "hgroup":
 			card = true
+			r.flush()
 			r.separator = " "
 			r.linkLabel(c)
+			r.flush()
 			r.separator = " "
 		default:
 			card = r.linkLabel(c) || card
@@ -417,6 +431,7 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 	switch n.Data {
 	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br",
 		"figure", "figcaption", "address", "details", "summary", "caption", "hgroup":
+		r.flush()
 		block = true
 		if n.Data == "p" && !r.afterMarker {
 			r.separator = "\n\n"
@@ -424,11 +439,13 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 			r.separator = "\n"
 		}
 	case "h1", "h2", "h3", "h4", "h5", "h6":
+		r.flush()
 		block, r.heading = true, true
 		r.separator = "\n"
 		r.write(strings.Repeat("#", int(n.Data[1]-'0')))
 		r.separator = " "
 	case "li":
+		r.flush()
 		block = true
 		if r.separator != "\n\n" {
 			r.separator = "\n"
@@ -441,7 +458,8 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 		bullet, _, _ := strings.Cut(marker, " ")
 		r.indent += strings.Repeat(" ", len(bullet)+1)
 	case "td", "th":
-		if r.separator != "\n" {
+		r.flush()
+		if !strings.HasSuffix(r.separator, "\n") {
 			r.write(" | ")
 		}
 	case "pre", "code":
@@ -449,8 +467,10 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 		return
 	case "a":
 		if u := resolveLink(r.base, attr(n, "href")); u != nil {
+			r.flush()
 			var label htmlText
 			card := label.linkLabel(n)
+			label.flush()
 			if card {
 				r.separator = "\n"
 			} else if label.leadingSpace && r.separator == "" {
@@ -477,6 +497,9 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 			childMarker, markers = markers[0], markers[1:]
 		}
 		r.node(c, inContent, childMarker)
+	}
+	if block {
+		r.flush()
 	}
 	r.heading = heading
 	if n.Data == "li" {
