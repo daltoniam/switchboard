@@ -130,6 +130,12 @@ func TestFetchTextFormats(t *testing.T) {
 		{"body fallback", "application/xhtml+xml", "<header>noise</header><p>alpha<br>beta", "alpha\nbeta"},
 		{"article", "text/html", "before<article><h2> Steps </h2><!--pre--><ol><li>one<li>two</ol></article>after", "## Steps\n1. one\n2. two"},
 		{"articles", "text/html", "<article>A</article><article>B</article>", "A\nB"},
+		{"paragraph list", "text/html", "<ul><li>\n<p>Item</p><p>Details</p></li><li><p>Next</p></li></ul>", "- Item\n\n  Details\n- Next"},
+		{"nested paragraph list", "text/html", "<ol><li><p>A</p><ul><li><p>B</p></li></ul></li><li>C</li></ol>", "1. A\n   - B\n2. C"},
+		{"fenced example", "text/html", "<pre><code>```go\nhello()\n```</code></pre>", "````\n```go\nhello()\n```\n````"},
+		{"inline ticks", "text/html", "<code>a`b</code> and <code>`abc`</code>", "``a`b`` and `` `abc` ``"},
+		{"tick spans", "text/html", "<code><span>`</span>`abc</code>", "``` ``abc ```"},
+		{"list code", "text/html", "<ul><li><p>Example</p><pre>x\ny</pre></li></ul>", "- Example\n  ```\n  x\n  y\n  ```"},
 		{"empty landmark", "text/html", "<main hidden>noise</main><main></main>Fallback", "Fallback"},
 		{"sniff", "", "<!doctype html><body>hello &amp; hi", "hello & hi"},
 	} {

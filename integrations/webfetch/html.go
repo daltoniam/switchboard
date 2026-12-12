@@ -156,13 +156,15 @@ func (d *document) extractHTML(body []byte, source *url.URL) error {
 // separators so nested blocks and indented markup don't produce blank lines.
 type htmlText struct {
 	strings.Builder
-	base      *url.URL
-	separator string
+	base        *url.URL
+	separator   string
+	indent      string
+	afterMarker bool
 }
 
 func (d *document) render(root *html.Node, base *url.URL) {
 	r := htmlText{base: base}
-	r.node(root, false, false, 0)
+	r.node(root, false, 0)
 	d.body = strings.TrimSpace(r.String())
 	// Absolute links can expand well beyond the size of the input HTML.
 	if len(d.body) > maxSource {
@@ -172,8 +174,14 @@ func (d *document) render(root *html.Node, base *url.URL) {
 }
 
 func (r *htmlText) write(s string) {
-	if r.Len() > 0 {
+	if r.afterMarker {
+		r.WriteByte(' ')
+		r.afterMarker = false
+	} else if r.Len() > 0 {
 		r.WriteString(r.separator)
+		if strings.HasSuffix(r.separator, "\n") {
+			r.WriteString(r.indent)
+		}
 	}
 	r.separator = ""
 	r.WriteString(s)
@@ -192,17 +200,71 @@ func (r *htmlText) text(s string) {
 	}
 }
 
-func (r *htmlText) node(n *html.Node, pre, inContent bool, ordinal int) {
+// Collect literal code across syntax-highlighting spans before choosing a
+// delimiter: even a single run of backticks can span several text nodes.
+func codeText(b *strings.Builder, n *html.Node) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type {
+		case html.TextNode:
+			b.WriteString(c.Data)
+		case html.ElementNode:
+			if hidden(c) {
+				continue
+			}
+			if c.Data == "br" {
+				b.WriteByte('\n')
+			}
+			codeText(b, c)
+		}
+	}
+}
+
+func (r *htmlText) code(n *html.Node) {
+	var b strings.Builder
+	codeText(&b, n)
+	s := b.String()
+	longest, run := 0, 0
+	for _, c := range s {
+		if c == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	if n.Data == "code" {
+		if s == "" {
+			return
+		}
+		delim := strings.Repeat("`", longest+1)
+		if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") || (strings.HasPrefix(s, " ") && strings.HasSuffix(s, " ") && strings.TrimSpace(s) != "") {
+			s = " " + s + " "
+		}
+		r.write(delim + s + delim)
+		return
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	r.separator = "\n"
+	r.write(fence)
+	for line := range strings.SplitSeq(strings.TrimSuffix(s, "\n"), "\n") {
+		if r.Len() > maxSource {
+			return
+		}
+		r.separator = "\n"
+		r.write(line)
+	}
+	r.separator = "\n"
+	r.write(fence)
+	r.separator = "\n"
+}
+
+func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	if r.Len() > maxSource {
 		return
 	}
 	switch n.Type {
 	case html.TextNode:
-		if pre {
-			r.write(n.Data)
-		} else {
-			r.text(n.Data)
-		}
+		r.text(n.Data)
 		return
 	case html.ElementNode:
 		if hidden(n) || n.Data == "head" || (n.Data == "header" && !inContent) {
@@ -215,11 +277,15 @@ func (r *htmlText) node(n *html.Node, pre, inContent bool, ordinal int) {
 		return
 	}
 	var suffix string
+	indent := r.indent
 	block := false
 	switch n.Data {
 	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br":
 		block = true
 		r.separator = "\n"
+		if n.Data == "p" && indent != "" && !r.afterMarker {
+			r.separator = "\n\n"
+		}
 	case "h1", "h2", "h3", "h4", "h5", "h6":
 		block = true
 		r.separator = "\n"
@@ -228,28 +294,22 @@ func (r *htmlText) node(n *html.Node, pre, inContent bool, ordinal int) {
 	case "li":
 		block = true
 		r.separator = "\n"
+		marker := "-"
 		if ordinal > 0 {
-			r.write(fmt.Sprintf("%d.", ordinal))
-		} else {
-			r.write("-")
+			marker = fmt.Sprintf("%d.", ordinal)
 		}
-		r.separator = " "
+		r.write(marker)
+		r.afterMarker = true
+		r.indent += strings.Repeat(" ", len(marker)+1)
 	case "td", "th":
 		if r.separator != "\n" {
 			r.write(" | ")
 		}
-	case "pre":
-		pre, block = true, true
-		r.separator = "\n"
-		r.write("```\n")
-		suffix = "\n```"
-	case "code":
-		if !pre {
-			r.write("`")
-			suffix = "`"
-		}
+	case "pre", "code":
+		r.code(n)
+		return
 	case "a":
-		if u := resolveLink(r.base, attr(n, "href")); !pre && u != nil {
+		if u := resolveLink(r.base, attr(n, "href")); u != nil {
 			r.write("[")
 			suffix = "](" + linkDestination.Replace(u.String()) + ")"
 		}
@@ -261,7 +321,11 @@ func (r *htmlText) node(n *html.Node, pre, inContent bool, ordinal int) {
 		if n.Data == "ol" && c.Type == html.ElementNode && c.Data == "li" {
 			item++
 		}
-		r.node(c, pre, inContent, item)
+		r.node(c, inContent, item)
+	}
+	if n.Data == "li" {
+		r.indent = indent
+		r.afterMarker = false
 	}
 	if suffix != "" {
 		r.write(suffix)
