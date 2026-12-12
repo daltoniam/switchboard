@@ -156,6 +156,8 @@ func TestFetchTextFormats(t *testing.T) {
 		{"adjacent cards", "text/html", `<a href="https://example.org/a"><div><img alt="[a]"></div></a><a href="https://example.org/b"><h3>B</h3></a>`, "[\\[a\\]](https://example.org/a)\n[B](https://example.org/b)"},
 		{"bare before ordered", "text/html", `Intro<ol start="3"><li>Third</li></ol>`, "Intro\n\n3. Third"},
 		{"nested ordered start", "text/html", `<ul><li>Intro<ol><li value="3">Third</li></ol></li></ul>`, "- Intro\n\n  3. Third"},
+		{"adjacent ordered lists", "text/html", `<ol><li>A</li></ol> <!--gap--><ol><li>B</li></ol><ol start="3"><li>C</li></ol>`, "1. A\n\n1) B\n\n3. C"},
+		{"nested adjacent lists", "text/html", `<ul><li>X<ol><li>A</li></ol><ol start="4"><li>B</li></ol></li></ul>`, "- X\n  1. A\n\n  4) B"},
 		{"ordered start", "text/html", `<ol start="7"><li>Continue</li><li>Finish</li></ol>`, "7. Continue\n8. Finish"},
 		{"ordered value", "text/html", `<ol><li value="10">ten<li>eleven<li value="bad">twelve</ol>`, "10. ten\n11. eleven\n12. twelve"},
 		{"reversed value", "text/html", `<ol reversed><li>three<li value="7">seven<li>six</ol>`, "- 3\\. three\n- 7\\. seven\n- 6\\. six"},

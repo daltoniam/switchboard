@@ -182,6 +182,7 @@ type htmlText struct {
 	leadingSpace bool
 	inline       strings.Builder
 	inlineCode   bool
+	lastOrdered  string
 }
 
 func (d *document) render(root *html.Node, base *url.URL) {
@@ -197,6 +198,7 @@ func (d *document) render(root *html.Node, base *url.URL) {
 }
 
 func (r *htmlText) write(s string) {
+	r.lastOrdered = ""
 	if r.afterMarker {
 		r.WriteByte(' ')
 		r.afterMarker = false
@@ -373,7 +375,7 @@ func listNumber(n *html.Node, key string, fallback int) int {
 
 // Markdown ignores all ordinals except the first. For gaps and reversed lists,
 // use bullets with literal numbers so renderers cannot silently renumber them.
-func listMarkers(n *html.Node) []string {
+func listMarkers(n *html.Node, delimiter string) []string {
 	start, step := 1, 1
 	for _, a := range n.Attr {
 		if a.Key == "reversed" {
@@ -397,12 +399,14 @@ func listMarkers(n *html.Node) []string {
 		if (len(markers) > 0 && value != item) || value < 0 || value > 999999999 || hidden(c) {
 			literal = true
 		}
-		markers = append(markers, strconv.Itoa(value)+".")
+		markers = append(markers, strconv.Itoa(value))
 		item = value + step
 	}
-	if literal {
-		for i, marker := range markers {
-			markers[i] = "- " + strings.TrimSuffix(marker, ".") + `\.`
+	for i, number := range markers {
+		if literal {
+			markers[i] = "- " + number + `\.`
+		} else {
+			markers[i] = number + delimiter
 		}
 	}
 	return markers
@@ -488,8 +492,15 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 		r.text(attr(n, "alt"))
 	}
 	var markers []string
+	var delimiter string
 	if n.Data == "ol" {
-		markers = listMarkers(n)
+		// Blank lines alone do not restart a Markdown list. Alternate the
+		// delimiter only when no visible content separated the lists.
+		delimiter = "."
+		if r.lastOrdered == "." {
+			delimiter = ")"
+		}
+		markers = listMarkers(n, delimiter)
 		// Only a list starting at 1 can interrupt a CommonMark paragraph.
 		if len(markers) > 0 && markers[0] != "1." {
 			r.separator = "\n\n"
@@ -506,6 +517,9 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 		r.flush()
 	}
 	r.heading = heading
+	if n.Data == "ol" || n.Data == "ul" {
+		r.lastOrdered = delimiter
+	}
 	if n.Data == "li" {
 		r.indent = indent
 		r.afterMarker = false
