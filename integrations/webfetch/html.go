@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"mime"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -187,13 +189,25 @@ func (r *htmlText) write(s string) {
 	r.WriteString(s)
 }
 
+var (
+	literalText = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `_`, `\_`, "`", "\\`", `~`, `\~`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `>`, `\>`, `|`, `\|`)
+	blockMarker = regexp.MustCompile(`^(?:(\d{1,9})[.)]|#{1,6}|\+|-+|=+)(?: |$)`)
+)
+
 func (r *htmlText) text(s string) {
 	trimmed := strings.TrimSpace(s)
 	if r.separator == "" && len(strings.TrimLeftFunc(s, unicode.IsSpace)) < len(s) {
 		r.separator = " "
 	}
 	if trimmed != "" {
-		r.write(strings.Join(strings.Fields(trimmed), " "))
+		text := literalText.Replace(strings.Join(strings.Fields(trimmed), " "))
+		if r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
+			if match := blockMarker.FindStringSubmatch(text); match != nil {
+				pos := len(match[1])
+				text = text[:pos] + `\` + text[pos:]
+			}
+		}
+		r.write(text)
 		if len(strings.TrimRightFunc(s, unicode.IsSpace)) < len(s) {
 			r.separator = " "
 		}
@@ -236,6 +250,7 @@ func (r *htmlText) code(n *html.Node) {
 		if s == "" {
 			return
 		}
+		s = strings.ReplaceAll(s, "\n", " ")
 		delim := strings.Repeat("`", longest+1)
 		if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") || (strings.HasPrefix(s, " ") && strings.HasSuffix(s, " ") && strings.TrimSpace(s) != "") {
 			s = " " + s + " "
@@ -258,6 +273,33 @@ func (r *htmlText) code(n *html.Node) {
 	r.separator = "\n"
 }
 
+// An HTML link can wrap an entire card. Markdown link labels must stay inline.
+func (r *htmlText) linkLabel(n *html.Node) (card bool) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.TextNode {
+			r.text(c.Data)
+			continue
+		}
+		if c.Type != html.ElementNode || hidden(c) {
+			continue
+		}
+		switch c.Data {
+		case "img":
+			r.text(attr(c, "alt"))
+		case "code":
+			r.code(c)
+		case "div", "p", "section", "article", "header", "h1", "h2", "h3", "h4", "h5", "h6", "li", "br", "pre", "figure", "figcaption", "td", "th":
+			card = true
+			r.separator = " "
+			r.linkLabel(c)
+			r.separator = " "
+		default:
+			card = r.linkLabel(c) || card
+		}
+	}
+	return card
+}
+
 func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	if r.Len() > maxSource {
 		return
@@ -276,7 +318,6 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	default:
 		return
 	}
-	var suffix string
 	indent := r.indent
 	block := false
 	switch n.Data {
@@ -295,7 +336,7 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 		block = true
 		r.separator = "\n"
 		marker := "-"
-		if ordinal > 0 {
+		if n.Parent != nil && n.Parent.Data == "ol" {
 			marker = fmt.Sprintf("%d.", ordinal)
 		}
 		r.write(marker)
@@ -310,25 +351,35 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 		return
 	case "a":
 		if u := resolveLink(r.base, attr(n, "href")); u != nil {
-			r.write("[")
-			suffix = "](" + linkDestination.Replace(u.String()) + ")"
+			var label htmlText
+			card := label.linkLabel(n)
+			if card {
+				r.separator = "\n"
+			}
+			r.write("[" + label.String() + "](" + linkDestination.Replace(u.String()) + ")")
+			if card {
+				r.separator = "\n"
+			}
+			return
 		}
 	case "img":
 		r.text(attr(n, "alt"))
 	}
-	item := 0
+	item := 1
+	if n.Data == "ol" {
+		if start, err := strconv.ParseInt(strings.TrimSpace(attr(n, "start")), 10, 32); err == nil {
+			item = int(start)
+		}
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		r.node(c, inContent, item)
 		if n.Data == "ol" && c.Type == html.ElementNode && c.Data == "li" {
 			item++
 		}
-		r.node(c, inContent, item)
 	}
 	if n.Data == "li" {
 		r.indent = indent
 		r.afterMarker = false
-	}
-	if suffix != "" {
-		r.write(suffix)
 	}
 	if block {
 		r.separator = "\n"
