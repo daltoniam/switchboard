@@ -180,6 +180,7 @@ type htmlText struct {
 	afterMarker  bool
 	heading      bool
 	leadingSpace bool
+	lineDigits   string // possible ordered-list prefix split across inline nodes
 }
 
 func (d *document) render(root *html.Node, base *url.URL) {
@@ -194,6 +195,7 @@ func (d *document) render(root *html.Node, base *url.URL) {
 }
 
 func (r *htmlText) write(s string) {
+	r.lineDigits = ""
 	if r.afterMarker {
 		r.WriteByte(' ')
 		r.afterMarker = false
@@ -219,20 +221,30 @@ func (r *htmlText) text(s string) {
 	if r.separator == "" && len(strings.TrimLeftFunc(s, unicode.IsSpace)) < len(s) {
 		r.separator = " "
 	}
-	if trimmed != "" {
-		text := escapeEntities(literalText.Replace(strings.Join(strings.Fields(trimmed), " ")))
-		if r.heading {
-			text = strings.ReplaceAll(text, "#", `\#`)
-		} else if r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
-			if match := blockMarker.FindStringSubmatch(text); match != nil {
-				pos := len(match[1])
-				text = text[:pos] + `\` + text[pos:]
-			}
+	if trimmed == "" {
+		return
+	}
+	text := escapeEntities(literalText.Replace(strings.Join(strings.Fields(trimmed), " ")))
+	prefix := r.lineDigits
+	if r.separator != "" {
+		prefix = ""
+	}
+	var digits string
+	if r.heading {
+		text = strings.ReplaceAll(text, "#", `\#`)
+	} else if prefix != "" || r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
+		line := prefix + text
+		if match := blockMarker.FindStringSubmatch(line); match != nil {
+			pos := len(match[1]) - len(prefix)
+			text = text[:pos] + `\` + text[pos:]
+		} else if len(line) <= 9 && strings.Trim(line, "0123456789") == "" {
+			digits = line
 		}
-		r.write(text)
-		if len(strings.TrimRightFunc(s, unicode.IsSpace)) < len(s) {
-			r.separator = " "
-		}
+	}
+	r.write(text)
+	r.lineDigits = digits
+	if len(strings.TrimRightFunc(s, unicode.IsSpace)) < len(s) {
+		r.separator = " "
 	}
 }
 
