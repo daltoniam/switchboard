@@ -255,9 +255,23 @@ func codeText(b *strings.Builder, n *html.Node) {
 	}
 }
 
+func visibleCode(n *html.Node) bool {
+	return n != nil && n.Type == html.ElementNode && n.Data == "code" && !hidden(n)
+}
+
 func (r *htmlText) code(n *html.Node) {
+	// Adjacent inline spans need one delimiter pair, sized for the combined text.
 	var b strings.Builder
-	codeText(&b, n)
+	if n.Data == "code" {
+		if visibleCode(n.PrevSibling) {
+			return
+		}
+		for c := n; visibleCode(c); c = c.NextSibling {
+			codeText(&b, c)
+		}
+	} else {
+		codeText(&b, n)
+	}
 	s := b.String()
 	longest, run := 0, 0
 	for _, c := range s {
@@ -321,6 +335,14 @@ func (r *htmlText) linkLabel(n *html.Node) (card bool) {
 		}
 	}
 	return card
+}
+
+func listNumber(n *html.Node, key string, fallback int) int {
+	value, err := strconv.ParseInt(strings.TrimSpace(attr(n, key)), 10, 32)
+	if err != nil {
+		return fallback
+	}
+	return int(value)
 }
 
 func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
@@ -393,16 +415,28 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	case "img":
 		r.text(attr(n, "alt"))
 	}
-	item := 1
+	item, step := 1, 1
 	if n.Data == "ol" {
-		if start, err := strconv.ParseInt(strings.TrimSpace(attr(n, "start")), 10, 32); err == nil {
-			item = int(start)
+		for _, a := range n.Attr {
+			if a.Key == "reversed" {
+				step, item = -1, 0
+				for c := n.FirstChild; c != nil; c = c.NextSibling {
+					if c.Type == html.ElementNode && c.Data == "li" {
+						item++
+					}
+				}
+				break
+			}
 		}
+		item = listNumber(n, "start", item)
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		r.node(c, inContent, item)
 		if n.Data == "ol" && c.Type == html.ElementNode && c.Data == "li" {
-			item++
+			item = listNumber(c, "value", item)
+			r.node(c, inContent, item)
+			item += step
+		} else {
+			r.node(c, inContent, 0)
 		}
 	}
 	r.heading = heading

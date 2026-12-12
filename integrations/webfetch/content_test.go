@@ -149,6 +149,10 @@ func TestFetchTextFormats(t *testing.T) {
 		{"inline code label", "text/html", "<a href='https://example.org/a'><code>a\nb</code></a>", "[`a b`](https://example.org/a)"},
 		{"adjacent cards", "text/html", `<a href="https://example.org/a"><div><img alt="[a]"></div></a><a href="https://example.org/b"><h3>B</h3></a>`, "[\\[a\\]](https://example.org/a)\n[B](https://example.org/b)"},
 		{"ordered start", "text/html", `<ol start="7"><li>Continue</li><li>Finish</li></ol>`, "7. Continue\n8. Finish"},
+		{"ordered value", "text/html", `<ol><li value="10">ten<li>eleven<li value="bad">twelve</ol>`, "10. ten\n11. eleven\n12. twelve"},
+		{"reversed value", "text/html", `<ol reversed><li>three<li value="7">seven<li>six</ol>`, "3. three\n7. seven\n6. six"},
+		{"adjacent code", "text/html", "<code>a</code><code>b</code> <code>c</code>", "`ab` `c`"},
+		{"adjacent code ticks", "text/html", "<code>a`</code><code>`b</code>", "```a``b```"},
 		{"zero start", "text/html", `<ol start="0"><li>Zero</li><li>One</li></ol>`, "0. Zero\n1. One"},
 		{"invalid start", "text/html", `<ol start="bad"><li>First</li></ol>`, "1. First"},
 		{"paragraph list", "text/html", "<ul><li>\n<p>Item</p><p>Details</p></li><li><p>Next</p></li></ul>", "- Item\n\n  Details\n- Next"},
@@ -232,6 +236,24 @@ func TestFetchBOMAtSourceLimit(t *testing.T) {
 	assert.Contains(t, res.Data, "\n\n🌍\n\n[truncated")
 	assert.Contains(t, res.Data, "start_index=1")
 	assert.Contains(t, res.Data, "source limit")
+}
+
+func TestFetchSourceURLBound(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/"+strings.Repeat("x", maxURL))
+		w.WriteHeader(http.StatusFound)
+	})
+	for _, target := range []string{origin, origin + "/" + strings.Repeat("x", maxURL)} {
+		res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": target})
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		assert.Contains(t, res.Data, "URL exceeds 4096 bytes")
+	}
+	long := strings.Repeat("x", maxURL)
+	d := document{source: long, title: long, description: long, media: long, body: strings.Repeat("x", maxBody+1), limited: true}
+	page, err := d.page(0, maxBody)
+	require.NoError(t, err)
+	assert.Less(t, len(page), 50*1024)
 }
 
 func TestFetchMetadataBound(t *testing.T) {
