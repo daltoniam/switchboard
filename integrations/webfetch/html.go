@@ -185,7 +185,7 @@ type htmlText struct {
 
 func (d *document) render(root *html.Node, base *url.URL) {
 	r := htmlText{base: base}
-	r.node(root, false, 0)
+	r.node(root, false, "")
 	d.body = strings.TrimSpace(r.String())
 	// Absolute links can expand well beyond the size of the input HTML.
 	if len(d.body) > maxSource {
@@ -357,7 +357,44 @@ func listNumber(n *html.Node, key string, fallback int) int {
 	return int(value)
 }
 
-func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
+// Markdown ignores all ordinals except the first. For gaps and reversed lists,
+// use bullets with literal numbers so renderers cannot silently renumber them.
+func listMarkers(n *html.Node) []string {
+	start, step := 1, 1
+	for _, a := range n.Attr {
+		if a.Key == "reversed" {
+			start, step = 0, -1
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if c.Type == html.ElementNode && c.Data == "li" {
+					start++
+				}
+			}
+			break
+		}
+	}
+	item := listNumber(n, "start", start)
+	literal := step < 0
+	var markers []string
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != html.ElementNode || c.Data != "li" {
+			continue
+		}
+		value := listNumber(c, "value", item)
+		if (len(markers) > 0 && value != item) || value < 0 || value > 999999999 || hidden(c) {
+			literal = true
+		}
+		markers = append(markers, strconv.Itoa(value)+".")
+		item = value + step
+	}
+	if literal {
+		for i, marker := range markers {
+			markers[i] = "- " + strings.TrimSuffix(marker, ".") + `\.`
+		}
+	}
+	return markers
+}
+
+func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 	if r.Len() > maxSource {
 		return
 	}
@@ -381,9 +418,10 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br",
 		"figure", "figcaption", "address", "details", "summary", "caption", "hgroup":
 		block = true
-		r.separator = "\n"
-		if n.Data == "p" && indent != "" && !r.afterMarker {
+		if n.Data == "p" && !r.afterMarker {
 			r.separator = "\n\n"
+		} else if r.separator != "\n\n" {
+			r.separator = "\n"
 		}
 	case "h1", "h2", "h3", "h4", "h5", "h6":
 		block, r.heading = true, true
@@ -392,14 +430,16 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 		r.separator = " "
 	case "li":
 		block = true
-		r.separator = "\n"
-		marker := "-"
-		if n.Parent != nil && n.Parent.Data == "ol" {
-			marker = fmt.Sprintf("%d.", ordinal)
+		if r.separator != "\n\n" {
+			r.separator = "\n"
+		}
+		if marker == "" {
+			marker = "-"
 		}
 		r.write(marker)
 		r.afterMarker = true
-		r.indent += strings.Repeat(" ", len(marker)+1)
+		bullet, _, _ := strings.Cut(marker, " ")
+		r.indent += strings.Repeat(" ", len(bullet)+1)
 	case "td", "th":
 		if r.separator != "\n" {
 			r.write(" | ")
@@ -427,29 +467,16 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	case "img":
 		r.text(attr(n, "alt"))
 	}
-	item, step := 1, 1
+	var markers []string
 	if n.Data == "ol" {
-		for _, a := range n.Attr {
-			if a.Key == "reversed" {
-				step, item = -1, 0
-				for c := n.FirstChild; c != nil; c = c.NextSibling {
-					if c.Type == html.ElementNode && c.Data == "li" {
-						item++
-					}
-				}
-				break
-			}
-		}
-		item = listNumber(n, "start", item)
+		markers = listMarkers(n)
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if n.Data == "ol" && c.Type == html.ElementNode && c.Data == "li" {
-			item = listNumber(c, "value", item)
-			r.node(c, inContent, item)
-			item += step
-		} else {
-			r.node(c, inContent, 0)
+		var childMarker string
+		if len(markers) > 0 && c.Type == html.ElementNode && c.Data == "li" {
+			childMarker, markers = markers[0], markers[1:]
 		}
+		r.node(c, inContent, childMarker)
 	}
 	r.heading = heading
 	if n.Data == "li" {
@@ -457,6 +484,11 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 		r.afterMarker = false
 	}
 	if block {
-		r.separator = "\n"
+		switch {
+		case n.Data == "ul" || n.Data == "ol" || (n.Data == "p" && indent == ""):
+			r.separator = "\n\n"
+		case n.Data == "li" || r.separator != "\n\n":
+			r.separator = "\n"
+		}
 	}
 }

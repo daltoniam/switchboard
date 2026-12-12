@@ -138,13 +138,13 @@ func TestFetchTextFormats(t *testing.T) {
 		{"bang before link", "text/html", `!<a href="https://example.org/page">open</a>`, `\![open](https://example.org/page)`},
 		{"literal markdown", "text/html", `<p>[example](https://example.org) *stars* _under_ &lt;b&gt;</p>`, `\[example\](https://example.org) \*stars\* \_under\_ \<b\>`},
 		{"image alt", "text/html", `<img alt="[x] *literal*">`, `\[x\] \*literal\*`},
-		{"ordinary punctuation", "text/html", `<p>1.2.3</p><p>-4</p><p>.env</p>`, "1.2.3\n-4\n.env"},
+		{"ordinary punctuation", "text/html", `<p>1.2.3</p><p>-4</p><p>.env</p>`, "1.2.3\n\n-4\n\n.env"},
 		{"literal entities", "text/html", `<p>Read &amp; learn &amp;copy; &amp;#42;</p>`, `Read & learn \&copy; \&#42;`},
 		{"literal heading hashes", "text/html", `<h1>#</h1><h2>Topic <span>##</span></h2>`, "# \\#\n## Topic \\#\\#"},
 		{"split number", "text/html", `<p><span>1</span>. item</p>`, `1\. item`},
 		{"split digits", "text/html", `<p>1<b>2</b><i>3)</i> item</p>`, `123\) item`},
-		{"not markers", "text/html", `<p>1<span>.25</span></p><p>v<span>2</span>. item</p><p>1 <span>. item</span></p>`, "1.25\nv2. item\n1 . item"},
-		{"literal markers", "text/html", "<p># title</p><p>- item</p><p>1. item</p>", "\\# title\n\\- item\n1\\. item"},
+		{"not markers", "text/html", `<p>1<span>.25</span></p><p>v<span>2</span>. item</p><p>1 <span>. item</span></p>`, "1.25\n\nv2. item\n\n1 . item"},
+		{"literal markers", "text/html", "<p># title</p><p>- item</p><p>1. item</p>", "\\# title\n\n\\- item\n\n1\\. item"},
 		{"link boundary spaces", "text/html", `Hello<a href="https://example.org/"> world </a>again`, `Hello [world](https://example.org/) again`},
 		{"nested link spaces", "text/html", `Hello <a href="https://example.org/"><span> </span>world<span> </span></a>again`, `Hello [world](https://example.org/) again`},
 		{"tight link", "text/html", `(<a href="https://example.org/">world</a>)`, `([world](https://example.org/))`},
@@ -153,11 +153,15 @@ func TestFetchTextFormats(t *testing.T) {
 		{"adjacent cards", "text/html", `<a href="https://example.org/a"><div><img alt="[a]"></div></a><a href="https://example.org/b"><h3>B</h3></a>`, "[\\[a\\]](https://example.org/a)\n[B](https://example.org/b)"},
 		{"ordered start", "text/html", `<ol start="7"><li>Continue</li><li>Finish</li></ol>`, "7. Continue\n8. Finish"},
 		{"ordered value", "text/html", `<ol><li value="10">ten<li>eleven<li value="bad">twelve</ol>`, "10. ten\n11. eleven\n12. twelve"},
-		{"reversed value", "text/html", `<ol reversed><li>three<li value="7">seven<li>six</ol>`, "3. three\n7. seven\n6. six"},
+		{"reversed value", "text/html", `<ol reversed><li>three<li value="7">seven<li>six</ol>`, "- 3\\. three\n- 7\\. seven\n- 6\\. six"},
 		{"adjacent code", "text/html", "<code>a</code><code>b</code> <code>c</code>", "`ab` `c`"},
 		{"adjacent code ticks", "text/html", "<code>a`</code><code>`b</code>", "```a``b```"},
 		{"zero start", "text/html", `<ol start="0"><li>Zero</li><li>One</li></ol>`, "0. Zero\n1. One"},
 		{"invalid start", "text/html", `<ol start="bad"><li>First</li></ol>`, "1. First"},
+		{"discontinuous list", "text/html", `<ol><li>A<li value="8">B<li>C</ol>`, "- 1\\. A\n- 8\\. B\n- 9\\. C"},
+		{"paragraphs", "text/html", `<p>First</p><p>Second</p>`, "First\n\nSecond"},
+		{"after list", "text/html", `<ul><li>Item</li></ul>Outside`, "- Item\n\nOutside"},
+		{"around list", "text/html", `<p>Intro</p><ol start="7"><li>Item</li></ol><p>Outside</p>`, "Intro\n\n7. Item\n\nOutside"},
 		{"paragraph list", "text/html", "<ul><li>\n<p>Item</p><p>Details</p></li><li><p>Next</p></li></ul>", "- Item\n\n  Details\n- Next"},
 		{"nested paragraph list", "text/html", "<ol><li><p>A</p><ul><li><p>B</p></li></ul></li><li>C</li></ol>", "1. A\n   - B\n2. C"},
 		{"fenced example", "text/html", "<pre><code>```go\nhello()\n```</code></pre>", "````\n```go\nhello()\n```\n````"},
@@ -242,7 +246,11 @@ func TestFetchBOMAtSourceLimit(t *testing.T) {
 }
 
 func TestFetchSourceURLBound(t *testing.T) {
-	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			t.Error("oversized URL reached the server")
+			return
+		}
 		w.Header().Set("Location", "/"+strings.Repeat("x", maxURL))
 		w.WriteHeader(http.StatusFound)
 	})
