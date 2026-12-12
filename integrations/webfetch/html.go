@@ -310,7 +310,8 @@ func (r *htmlText) linkLabel(n *html.Node) (card bool) {
 			r.text(attr(c, "alt"))
 		case "code":
 			r.code(c)
-		case "div", "p", "section", "article", "header", "h1", "h2", "h3", "h4", "h5", "h6", "li", "br", "pre", "figure", "figcaption", "td", "th":
+		case "div", "p", "section", "article", "header", "h1", "h2", "h3", "h4", "h5", "h6", "li", "br", "pre", "figure", "figcaption", "td", "th",
+			"address", "details", "summary", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "caption", "hr", "hgroup":
 			card = true
 			r.separator = " "
 			r.linkLabel(c)
@@ -343,7 +344,8 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	indent, heading := r.indent, r.heading
 	block := false
 	switch n.Data {
-	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br":
+	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br",
+		"figure", "figcaption", "address", "details", "summary", "caption", "hgroup":
 		block = true
 		r.separator = "\n"
 		if n.Data == "p" && indent != "" && !r.afterMarker {

@@ -130,6 +130,8 @@ func TestFetchTextFormats(t *testing.T) {
 		{"late UTF-8", "text/html", "<!--" + strings.Repeat("x", 1100) + "--><p>🌍", "🌍"},
 		{"backface visible", "text/html", `<main style="backface-visibility: hidden; --display:none">Visible</main>outside`, "Visible"},
 		{"style values", "text/html", `<p style="display:nonetheless">Visible</p><span style="color:red; Visibility: Hidden !important">noise</span>`, "Visible"},
+		{"figure captions", "text/html", `<figure><img alt="Diagram"><figcaption>First</figcaption></figure><figure>Second</figure>`, "Diagram\nFirst\nSecond"},
+		{"disclosure", "text/html", `<details><summary>More</summary>Body</details><address>Contact</address>`, "More\nBody\nContact"},
 		{"body fallback", "application/xhtml+xml", "<header>noise</header><p>alpha<br>beta", "alpha\nbeta"},
 		{"article", "text/html", "before<article><h2> Steps </h2><!--pre--><ol><li>one<li>two</ol></article>after", "## Steps\n1. one\n2. two"},
 		{"articles", "text/html", "<article>A</article><article>B</article>", "A\nB"},
