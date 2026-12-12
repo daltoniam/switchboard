@@ -1,0 +1,179 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/daltoniam/switchboard/web/templates/components"
+	"github.com/daltoniam/switchboard/web/templates/layouts"
+)
+
+// DiagramSummary is one rendered diagram in the history.
+type DiagramSummary struct {
+	ID         string
+	Title      string
+	Kind       string
+	Theme      string
+	Created    string
+	CreatedISO string
+	Width      int
+	Height     int
+	ImageURL   string
+	DetailURL  string
+}
+
+// DiagramsData backs the diagram history page.
+type DiagramsData struct {
+	Diagrams      []DiagramSummary
+	KeepForever   bool
+	RetentionDays int
+	OpenCommand   string
+	DefaultOpener string
+	StoreDir      string
+}
+
+// DiagramDetailData backs one diagram's page.
+type DiagramDetailData struct {
+	Diagram DiagramSummary
+	Source  string
+	Output  string
+	Size    string
+	Expires string
+}
+
+func diagramCountLabel(n int) string {
+	if n == 1 {
+		return "1 diagram"
+	}
+	return fmt.Sprintf("%d diagrams", n)
+}
+
+func diagramDimensions(d DiagramSummary) string {
+	return fmt.Sprintf("%d × %d px", d.Width, d.Height)
+}
+
+templ Diagrams(page layouts.PageData, data DiagramsData) {
+	@layouts.Base(page) {
+		@components.PageHeader("Diagrams", diagramCountLabel(len(data.Diagrams)))
+		<p class="text-secondary text-sm max-w-160 mt-0 mb-6">
+			Mermaid diagrams agents showed with <code class="font-mono">display_mermaid</code>. Files are kept in <code class="font-mono break-all">{ data.StoreDir }</code>.
+		</p>
+		<form id="diagram-settings" method="POST" action="/diagrams/settings" class="card mb-6">
+			<div class="card-header">
+				<h2 class="card-title m-0">History and viewer</h2>
+			</div>
+			<fieldset class="border-0 p-0 m-0 mb-4">
+				<legend class="form-label">Keep diagrams</legend>
+				<div class="flex flex-wrap items-center gap-x-6 gap-y-2">
+					<label class="inline-flex items-center gap-2 text-base">
+						<input type="radio" name="retention" value="days" checked?={ !data.KeepForever }/>
+						<span>For</span>
+						<input
+							id="retention_days"
+							class="form-input w-24"
+							type="number"
+							name="retention_days"
+							min="1"
+							max="36500"
+							value={ fmt.Sprint(data.RetentionDays) }
+							aria-label="Days to keep diagrams"
+						/>
+						<span>days</span>
+					</label>
+					<label class="inline-flex items-center gap-2 text-base">
+						<input type="radio" name="retention" value="forever" checked?={ data.KeepForever }/>
+						<span>Forever</span>
+					</label>
+				</div>
+				<p class="text-sm text-muted mt-1 mb-0">Older diagrams are deleted automatically. The default is 30 days.</p>
+			</fieldset>
+			<div class="form-group">
+				<label class="form-label" for="open_command">Open PNGs with</label>
+				<input
+					id="open_command"
+					class="form-input"
+					type="text"
+					name="open_command"
+					value={ data.OpenCommand }
+					placeholder={ "System default (" + data.DefaultOpener + ")" }
+					autocomplete="off"
+					spellcheck="false"
+				/>
+				<p class="text-sm text-muted mt-1 mb-0">
+					Leave blank to use the system default app. Otherwise enter a command such as <code class="font-mono">eog</code> or <code class="font-mono">open -a Preview</code>; the file path is added at the end, or replaces <code class="font-mono">{ "{file}" }</code>.
+				</p>
+			</div>
+			<button type="submit" class="btn">Save</button>
+		</form>
+		<h2 class="section-title">History</h2>
+		if len(data.Diagrams) == 0 {
+			<div class="card">
+				<p class="text-secondary m-0">No diagrams yet. They appear here when an agent calls <code class="font-mono">display_mermaid</code>.</p>
+			</div>
+		} else {
+			<ul id="diagram-history" class="card-grid [grid-template-columns:repeat(auto-fill,_minmax(min(100%,_16rem),_1fr))] list-none p-0 m-0">
+				for _, d := range data.Diagrams {
+					<li class="card p-0 overflow-hidden flex flex-col">
+						<a href={ templ.SafeURL(d.DetailURL) } class="interactive flex flex-col h-full no-underline text-content">
+							<span class="flex items-center justify-center h-40 p-2 bg-canvas border-b border-b-solid border-b-subtle">
+								<img src={ d.ImageURL } alt={ d.Title } loading="lazy" class="max-w-full max-h-full object-contain"/>
+							</span>
+							<span class="flex flex-col gap-1 p-3">
+								<span class="font-medium break-words">{ d.Title }</span>
+								<span class="flex flex-wrap items-center gap-2 text-sm text-muted">
+									<time datetime={ d.CreatedISO }>{ d.Created }</time>
+									@components.Badge(d.Theme, "muted")
+								</span>
+							</span>
+						</a>
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+templ DiagramDetail(page layouts.PageData, data DiagramDetailData) {
+	@layouts.Base(page) {
+		<p class="section-title mb-1"><a href="/diagrams" class="text-muted">Diagrams</a></p>
+		@components.PageHeader(data.Diagram.Title, data.Diagram.Kind)
+		<div class="card mb-6 p-0 overflow-hidden">
+			<a href={ templ.SafeURL(data.Diagram.ImageURL) } class="block bg-canvas p-3 text-center" target="_blank" rel="noopener">
+				<img id="diagram-image" src={ data.Diagram.ImageURL } alt={ data.Diagram.Title } class="max-w-full h-auto"/>
+			</a>
+		</div>
+		<div class="flex flex-wrap gap-2 mb-6">
+			<form method="POST" action={ templ.SafeURL(data.Diagram.DetailURL + "/open") }>
+				<button type="submit" class="btn">
+					<span class="i-lucide:external-link" aria-hidden="true"></span>
+					Open on this computer
+				</button>
+			</form>
+			<a class="btn" href={ templ.SafeURL(data.Diagram.ImageURL) } download={ data.Diagram.ID + ".png" }>
+				<span class="i-lucide:download" aria-hidden="true"></span>
+				Download PNG
+			</a>
+			<form method="POST" action={ templ.SafeURL(data.Diagram.DetailURL + "/delete") } onsubmit="return confirm('Delete this diagram?')">
+				<button type="submit" class="btn">
+					<span class="i-lucide:trash-2" aria-hidden="true"></span>
+					Delete
+				</button>
+			</form>
+		</div>
+		<div class="card mb-6">
+			<dl class="grid [grid-template-columns:max-content_1fr] gap-x-6 gap-y-2 m-0 text-sm">
+				<dt class="text-muted">Created</dt>
+				<dd class="m-0"><time datetime={ data.Diagram.CreatedISO }>{ data.Diagram.Created }</time></dd>
+				<dt class="text-muted">Theme</dt>
+				<dd class="m-0">{ data.Diagram.Theme }</dd>
+				<dt class="text-muted">Delivered as</dt>
+				<dd class="m-0">{ data.Output }</dd>
+				<dt class="text-muted">Size</dt>
+				<dd class="m-0">{ diagramDimensions(data.Diagram) }, { data.Size }</dd>
+				<dt class="text-muted">Deleted</dt>
+				<dd class="m-0">{ data.Expires }</dd>
+			</dl>
+		</div>
+		<h2 class="section-title">Mermaid source</h2>
+		<pre class="card m-0 overflow-x-auto font-mono text-sm whitespace-pre"><code id="diagram-source">{ data.Source }</code></pre>
+	}
+}

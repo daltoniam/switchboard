@@ -18,6 +18,12 @@
   - `POST /integrations/{name}` — Save integration credentials
   - `POST /integrations/{name}/identities` — Add or update a named identity (secret fields stay write-only)
   - `POST /integrations/{name}/identities/{identity}/delete` — Remove a named identity
+  - `GET /diagrams` — Rendered Mermaid diagram history plus retention and viewer settings; see [diagrams.md](diagrams.md)
+  - `POST /diagrams/settings` — Save retention (days or forever) and the PNG viewer command (same-origin; changing the command also requires a browser on this computer)
+  - `GET /diagrams/{id}` — One diagram: image, metadata, Mermaid source
+  - `GET /diagrams/{id}/image.png` — The stored PNG (the `url` output of `display_mermaid`)
+  - `POST /diagrams/{id}/open` — Open the PNG in the configured viewer (same-origin, this computer only)
+  - `POST /diagrams/{id}/delete` — Delete one diagram (same-origin)
 - Native WASM OAuth: `POST /api/integrations/{name}/oauth/start` and `GET /api/integrations/{name}/oauth/callback`; see [plugin-oauth.md](plugin-oauth.md) for public-client PKCE setup and native refresh.
 - **OAuth/Setup pages** (guided credential flows):
   - `GET /integrations/github/setup` — GitHub Device Flow OAuth
