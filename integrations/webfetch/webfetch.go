@@ -142,9 +142,11 @@ func fetchURL(ctx context.Context, w *webfetch, args map[string]any) (*mcp.ToolR
 }
 
 func (w *webfetch) fetch(req *http.Request, timeout time.Duration) (document, error) {
+	ctx, cancel := context.WithTimeout(req.Context(), timeout)
+	defer cancel()
 	client := *w.client
-	client.Timeout = timeout
-	resp, err := client.Do(req)
+	client.Timeout = 0 // Use one observable deadline across redirects and body reads.
+	resp, err := client.Do(req.WithContext(ctx))
 	if err != nil {
 		// Avoid echoing the URL (including query parameters) in failures.
 		var ue *url.Error
@@ -157,5 +159,10 @@ func (w *webfetch) fetch(req *http.Request, timeout time.Duration) (document, er
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return document{}, fmt.Errorf("error: HTTP %d — %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
-	return readDocument(resp)
+	doc, err := readDocument(resp)
+	// A transport can report EOF rather than a read error on cancellation.
+	if ctx.Err() != nil {
+		return document{}, ctx.Err()
+	}
+	return doc, err
 }

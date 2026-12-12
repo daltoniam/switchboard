@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	mcp "github.com/daltoniam/switchboard"
@@ -139,6 +140,9 @@ func TestFetchTextFormats(t *testing.T) {
 		{"literal entities", "text/html", `<p>Read &amp; learn &amp;copy; &amp;#42;</p>`, `Read & learn \&copy; \&#42;`},
 		{"literal heading hashes", "text/html", `<h1>#</h1><h2>Topic <span>##</span></h2>`, "# \\#\n## Topic \\#\\#"},
 		{"literal markers", "text/html", "<p># title</p><p>- item</p><p>1. item</p>", "\\# title\n\\- item\n1\\. item"},
+		{"link boundary spaces", "text/html", `Hello<a href="https://example.org/"> world </a>again`, `Hello [world](https://example.org/) again`},
+		{"nested link spaces", "text/html", `Hello <a href="https://example.org/"><span> </span>world<span> </span></a>again`, `Hello [world](https://example.org/) again`},
+		{"tight link", "text/html", `(<a href="https://example.org/">world</a>)`, `([world](https://example.org/))`},
 		{"card anchor", "text/html", `<a href="https://example.org/post"><h2>Post</h2><p>Read <span hidden>noise</span>more</p></a>`, `[Post Read more](https://example.org/post)`},
 		{"inline code label", "text/html", "<a href='https://example.org/a'><code>a\nb</code></a>", "[`a b`](https://example.org/a)"},
 		{"adjacent cards", "text/html", `<a href="https://example.org/a"><div><img alt="[a]"></div></a><a href="https://example.org/b"><h3>B</h3></a>`, "[\\[a\\]](https://example.org/a)\n[B](https://example.org/b)"},
@@ -272,6 +276,23 @@ func TestRenderMarkdown_ToolsCovered(t *testing.T) {
 	}
 	_, rendered := renderer.RenderMarkdown("unknown", nil)
 	assert.False(t, rendered)
+}
+
+// Simulate a transport that reports clean EOF when a deadline closes the stream.
+type eofOnTimeout struct{}
+
+func (eofOnTimeout) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-req.Context().Done()
+	return &http.Response{Request: req, StatusCode: http.StatusOK, Body: http.NoBody}, nil
+}
+
+func TestFetchDeadlineOverridesEOF(t *testing.T) {
+	wf := New().(*webfetch)
+	wf.client.Transport = eofOnTimeout{}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.org", nil)
+	require.NoError(t, err)
+	_, err = wf.fetch(req, 10*time.Millisecond)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestFetchTimeout(t *testing.T) {

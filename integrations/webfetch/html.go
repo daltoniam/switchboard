@@ -174,11 +174,12 @@ func (d *document) extractHTML(body []byte, source *url.URL) error {
 // separators so nested blocks and indented markup don't produce blank lines.
 type htmlText struct {
 	strings.Builder
-	base        *url.URL
-	separator   string
-	indent      string
-	afterMarker bool
-	heading     bool
+	base         *url.URL
+	separator    string
+	indent       string
+	afterMarker  bool
+	heading      bool
+	leadingSpace bool
 }
 
 func (d *document) render(root *html.Node, base *url.URL) {
@@ -201,6 +202,8 @@ func (r *htmlText) write(s string) {
 		if strings.HasSuffix(r.separator, "\n") {
 			r.WriteString(r.indent)
 		}
+	} else {
+		r.leadingSpace = r.separator == " "
 	}
 	r.separator = ""
 	r.WriteString(s)
@@ -374,10 +377,14 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 			card := label.linkLabel(n)
 			if card {
 				r.separator = "\n"
+			} else if label.leadingSpace && r.separator == "" {
+				r.separator = " "
 			}
 			r.write("[" + label.String() + "](" + linkDestination(u) + ")")
 			if card {
 				r.separator = "\n"
+			} else {
+				r.separator = label.separator
 			}
 			return
 		}
