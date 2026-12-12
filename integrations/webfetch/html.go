@@ -3,11 +3,13 @@ package webfetch
 import (
 	"bytes"
 	"fmt"
+	"mime"
 	"net/url"
 	"strings"
 	"unicode"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 func attr(n *html.Node, name string) string {
@@ -32,6 +34,36 @@ func resolveLink(base *url.URL, href string) *url.URL {
 	return u
 }
 
+// Inspect only early meta declarations. charset.DetermineEncoding also guesses
+// Windows-1252 for undeclared pages, which can corrupt UTF-8 after an ASCII prefix.
+func metaCharset(body []byte) string {
+	z := html.NewTokenizer(bytes.NewReader(body[:min(1024, len(body))]))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return ""
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tag := z.Token()
+			if tag.Data != "meta" {
+				continue
+			}
+			n := &html.Node{Attr: tag.Attr}
+			label := attr(n, "charset")
+			if label == "" && strings.EqualFold(attr(n, "http-equiv"), "content-type") {
+				_, params, _ := mime.ParseMediaType(attr(n, "content"))
+				label = params["charset"]
+			}
+			if enc, name := charset.Lookup(strings.TrimSpace(label)); enc != nil {
+				// An ASCII-readable meta tag cannot itself be UTF-16.
+				if strings.HasPrefix(name, "utf-16") {
+					return "utf-8"
+				}
+				return name
+			}
+		}
+	}
+}
+
 func hidden(n *html.Node) bool {
 	switch n.Data {
 	case "script", "style", "noscript", "template", "nav", "footer", "aside", "svg", "iframe", "canvas", "form":
@@ -50,9 +82,13 @@ func hidden(n *html.Node) bool {
 				return true
 			}
 		case "style":
-			style := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
-			if strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden") {
-				return true
+			for declaration := range strings.SplitSeq(strings.ToLower(a.Val), ";") {
+				name, value, _ := strings.Cut(declaration, ":")
+				name = strings.TrimSpace(name)
+				value = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), "!important"))
+				if (name == "display" && value == "none") || (name == "visibility" && value == "hidden") {
+					return true
+				}
 			}
 		}
 	}

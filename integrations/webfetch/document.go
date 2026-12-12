@@ -50,7 +50,11 @@ func readDocument(resp *http.Response) (document, error) {
 	}
 
 	// Decode declared legacy charsets, but don't guess one for arbitrary binary input.
-	if label := strings.ToLower(params["charset"]); label != "" && label != "utf-8" && label != "utf8" {
+	label := params["charset"]
+	if isHTML && label == "" && len(withoutBOM) == len(body) {
+		label = metaCharset(body)
+	}
+	if label != "" && !strings.EqualFold(label, "utf-8") && !strings.EqualFold(label, "utf8") {
 		reader, err := charset.NewReaderLabel(label, bytes.NewReader(body))
 		if err != nil {
 			return d, fmt.Errorf("unsupported character encoding: %s", shortLine(label))
