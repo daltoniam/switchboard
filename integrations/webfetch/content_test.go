@@ -1,0 +1,279 @@
+package webfetch
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	mcp "github.com/daltoniam/switchboard"
+	"github.com/daltoniam/switchboard/registry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Use the TLS fixture's transport only in this instance. No daemon, persistent
+// configuration, credentials, or changes to the process-wide transport.
+func fixture(t *testing.T, handler http.HandlerFunc) (*webfetch, string) {
+	t.Helper()
+	srv := httptest.NewTLSServer(handler)
+	t.Cleanup(srv.Close)
+	wf := New().(*webfetch)
+	wf.client.Transport = srv.Client().Transport
+	wf.allowPrivateAddr = true
+	return wf, srv.URL
+}
+
+func TestWebFetchRegistrySmoke(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/docs/index", http.StatusFound)
+		case "/docs/index":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<title>Read &amp; learn</title><main><p>A🌍é</p><a href="next">More</a></main>`)
+		case "/paper":
+			w.Header().Set("Content-Type", "application/pdf")
+			fmt.Fprint(w, "%PDF-1.7")
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+	})
+	reg := registry.New()
+	require.NoError(t, reg.Register(wf))
+	integration, ok := reg.Get("web")
+	require.True(t, ok)
+	require.NoError(t, integration.Configure(t.Context(), nil))
+	tools := integration.Tools()
+	require.Len(t, tools, 1)
+	tool := tools[0]
+	require.Equal(t, mcp.ToolName("web_fetch"), tool.Name)
+	assert.Equal(t, []string{"url"}, tool.Required)
+	assert.Contains(t, tool.Parameters, "start_index")
+	assert.Contains(t, tool.Parameters, "max_length")
+	t.Logf("web: discovered %s, TLS fixture %s", tool.Name, origin)
+	call := func(args map[string]any) *mcp.ToolResult {
+		res, err := integration.Execute(t.Context(), tool.Name, args)
+		require.NoError(t, err)
+		t.Log(res.Data)
+		return res
+	}
+	first := call(map[string]any{"url": origin, "max_length": 3})
+	require.False(t, first.IsError)
+	assert.Contains(t, first.Data, "Source: "+origin+"/docs/index\nFetched: ")
+	assert.Contains(t, first.Data, "Title: Read & learn")
+	assert.Contains(t, first.Data, "\n\nA🌍é\n\n[truncated")
+	assert.Contains(t, first.Data, "start_index=3")
+	second := call(map[string]any{"url": origin, "start_index": 3})
+	require.False(t, second.IsError)
+	assert.NotContains(t, second.Data, "A🌍é")
+	assert.Contains(t, second.Data, "[More]("+origin+"/docs/next)")
+	assert.NotContains(t, second.Data, "[truncated")
+	pdf := call(map[string]any{"url": origin + "/paper"})
+	require.True(t, pdf.IsError)
+	assert.Contains(t, pdf.Data, "document_read")
+}
+
+func TestFetchReadableHTML(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><base href="/guide/"><title>  Go
+		 docs </title><meta name="description" content="Tips &amp; tricks">
+		<script>`, strings.Repeat("noise", 10000), `</script></head><body>
+		<div>noise</div><main><article><header><h1>Read &amp; learn</h1></header>
+		<div>One</div><div>Two</div><nav>noise</nav><aside>noise</aside>
+		<p hidden>noise</p><span aria-hidden="true">noise</span><template>noise</template>
+		<p style="display: none">noise</p><span style="visibility:hidden">noise</span>
+		<p>Use <code>x &lt; y</code> or <a href="api?a=1&amp;b=2">the <span>API</span></a>.</p>
+		<ul><li>red<li>blue</ul><pre><code>if a &lt; b {
+    run()
+}</code></pre><table><tr><th>Key<th>Value<tr><td>id<td>123</table>
+		<a href="javascript:noise()">label</a><img alt="diagram" src="/image.png">
+		<footer>noise</footer></article></main></body></html>`)
+	})
+	res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin})
+	require.NoError(t, err)
+	require.False(t, res.IsError, res.Data)
+	for _, want := range []string{
+		"Content-Type: text/html", "Title: Go docs", "Description: Tips & tricks",
+		"# Read & learn", "One\nTwo", "Use `x < y` or [the API](" + origin + "/guide/api?a=1&b=2).",
+		"- red\n- blue", "```\nif a < b {\n    run()\n}\n```", "Key | Value", "id | 123", "label", "diagram",
+	} {
+		assert.Contains(t, res.Data, want)
+	}
+	assert.NotContains(t, res.Data, "noise")
+	assert.NotContains(t, res.Data, "[truncated")
+}
+
+func TestFetchTextFormats(t *testing.T) {
+	for _, tc := range []struct{ name, media, body, want string }{
+		{"plain", "text/plain", "  a < b > c &amp; d", "  a < b > c &amp; d"},
+		{"markdown", "text/markdown; charset=utf-8", "# Header\n\n    <code>", "# Header\n\n    <code>"},
+		{"json", "application/json", `{"n":9007199254740993,"tag":"<id>"}`, `{"n":9007199254740993,"tag":"<id>"}`},
+		{"json suffix", "application/problem+json", `{"arg":"<id>"}`, `{"arg":"<id>"}`},
+		{"html charset", "text/html; charset=iso-8859-1", "<p>caf\xe9</p>", "café"},
+		{"body fallback", "application/xhtml+xml", "<header>noise</header><p>alpha<br>beta", "alpha\nbeta"},
+		{"article", "text/html", "before<article><h2> Steps </h2><!--pre--><ol><li>one<li>two</ol></article>after", "## Steps\n1. one\n2. two"},
+		{"articles", "text/html", "<article>A</article><article>B</article>", "A\nB"},
+		{"empty landmark", "text/html", "<main hidden>noise</main><main></main>Fallback", "Fallback"},
+		{"sniff", "", "<!doctype html><body>hello &amp; hi", "hello & hi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.media)
+				fmt.Fprint(w, tc.body)
+			})
+			res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin})
+			require.NoError(t, err)
+			require.False(t, res.IsError, res.Data)
+			_, body, ok := strings.Cut(res.Data, "\n\n")
+			require.True(t, ok)
+			assert.Equal(t, tc.want, body)
+		})
+	}
+}
+
+func TestFetchUnsupported(t *testing.T) {
+	for _, tc := range []struct{ name, media, body, want string }{
+		{"disguised PDF", "text/plain", "%PDF-1.5\nsecret", "document_read"},
+		{"binary", "application/octet-stream", "secret", "document_read"},
+		{"image", "image/png", "secret", "document_read"},
+		{"binary in text", "text/markdown", "secret\x00\x01", "document_read"},
+		{"mislabelled image", "text/plain", "GIF89asecret", "document_read"},
+		{"BOM PDF", "text/markdown", "\ufeff%PDF-1.4\nsecret", "document_read"},
+		{"invalid UTF-8", "text/plain", "secret\xff", "document_read"},
+		{"empty page", "text/html", "<script>secret</script>", "no readable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.media)
+				fmt.Fprint(w, tc.body)
+			})
+			res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin})
+			require.NoError(t, err)
+			require.True(t, res.IsError)
+			assert.Contains(t, res.Data, tc.want)
+			assert.NotContains(t, res.Data, "secret")
+		})
+	}
+}
+
+func TestFetchLimits(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(w, "é", strings.Repeat("🌍", 300000))
+	})
+	res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	assert.True(t, utf8.ValidString(res.Data))
+	assert.Less(t, len(res.Data), 50*1024)
+	assert.True(t, strings.Contains(res.Data, "start_index=10000"))
+	end, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin, "start_index": 262143})
+	require.NoError(t, err)
+	require.False(t, end.IsError)
+	assert.True(t, strings.Contains(end.Data, "🌍\n\n[truncated"))
+	assert.True(t, strings.Contains(end.Data, "source limit"))
+	assert.False(t, strings.Contains(end.Data, "start_index="))
+}
+
+func TestFetchBOMAtSourceLimit(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprint(w, "\ufeff", strings.Repeat("🌍", maxSource/4))
+	})
+	res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin, "max_length": 1})
+	require.NoError(t, err)
+	require.False(t, res.IsError, res.Data)
+	assert.Contains(t, res.Data, "\n\n🌍\n\n[truncated")
+	assert.Contains(t, res.Data, "start_index=1")
+	assert.Contains(t, res.Data, "source limit")
+}
+
+func TestFetchMetadataBound(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>", strings.Repeat("界", 40000), "</title><p>", strings.Repeat("x", maxBody), "</p>")
+	})
+	res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	assert.True(t, utf8.ValidString(res.Data))
+	assert.Less(t, len(res.Data), 50*1024)
+	assert.True(t, strings.HasSuffix(res.Data, "…\n\n"+strings.Repeat("x", maxBody)))
+}
+
+func TestFetchValidation(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "abc") })
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{"start_index", -1}, {"start_index", 9}, {"start_index", "bad"}, {"start_index", 1.5},
+		{"max_length", -1}, {"max_length", 0}, {"max_length", "bad"}, {"max_length", maxBody + 1},
+		{"max_length", 2.3}, {"timeout", "bad"},
+	} {
+		t.Run(fmt.Sprint(tc.key, tc.value), func(t *testing.T) {
+			res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin, tc.key: tc.value})
+			require.NoError(t, err)
+			require.True(t, res.IsError)
+			assert.Contains(t, res.Data, tc.key)
+		})
+	}
+}
+
+func TestRenderMarkdown_ToolsCovered(t *testing.T) {
+	i := New()
+	renderer, ok := i.(mcp.MarkdownIntegration)
+	require.True(t, ok)
+	for _, tool := range i.Tools() {
+		data := "Source: https://example.org\nFetched: now\n\n# Title"
+		md, rendered := renderer.RenderMarkdown(tool.Name, []byte(data))
+		require.True(t, rendered)
+		assert.Equal(t, mcp.Markdown(data), md)
+	}
+	_, rendered := renderer.RenderMarkdown("unknown", nil)
+	assert.False(t, rendered)
+}
+
+func TestFetchTimeout(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin, "timeout": 1})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Data, "timed out after 1s")
+}
+
+func TestFetchRedirectTarget(t *testing.T) {
+	wf := New().(*webfetch)
+	for _, target := range []string{"https://localhost/", "https://[::1]/", "http://example.org/", "https://user@example.org/"} {
+		t.Run(target, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, target, nil)
+			require.NoError(t, err)
+			require.Error(t, wf.client.CheckRedirect(req, nil))
+		})
+	}
+}
+
+func TestFetchRedirectPolicyAndCancellation(t *testing.T) {
+	wf, origin := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://"+r.Host, http.StatusFound)
+	})
+	res, err := wf.Execute(t.Context(), "web_fetch", map[string]any{"url": origin})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Data, "only https://")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	res, err = wf.Execute(ctx, "web_fetch", map[string]any{"url": origin})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	assert.Contains(t, res.Data, "canceled")
+}

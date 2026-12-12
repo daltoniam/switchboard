@@ -1,0 +1,233 @@
+package webfetch
+
+import (
+	"bytes"
+	"fmt"
+	"net/url"
+	"strings"
+	"unicode"
+
+	"golang.org/x/net/html"
+)
+
+func attr(n *html.Node, name string) string {
+	for _, a := range n.Attr {
+		if a.Key == name {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+// Resolve links for display only. Never fetch embedded resources or follow links.
+func resolveLink(base *url.URL, href string) *url.URL {
+	href = strings.TrimSpace(href)
+	if href == "" || len(href) > maxURL {
+		return nil
+	}
+	u, err := base.Parse(href)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || len(u.String()) > maxURL {
+		return nil
+	}
+	return u
+}
+
+func hidden(n *html.Node) bool {
+	switch n.Data {
+	case "script", "style", "noscript", "template", "nav", "footer", "aside", "svg", "iframe", "canvas", "form":
+		return true
+	}
+	for _, a := range n.Attr {
+		switch a.Key {
+		case "hidden":
+			return true
+		case "aria-hidden":
+			if strings.EqualFold(a.Val, "true") {
+				return true
+			}
+		case "role":
+			if a.Val == "navigation" || a.Val == "banner" || a.Val == "contentinfo" {
+				return true
+			}
+		case "style":
+			style := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
+			if strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (d *document) extractHTML(body []byte, source *url.URL) error {
+	root, err := html.Parse(bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("parsing HTML: %w", err)
+	}
+	base := source
+	var main, article *html.Node
+	articles := 0
+	var scan func(*html.Node)
+	scan = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if hidden(n) {
+				return
+			}
+			switch n.Data {
+			case "title":
+				if n.FirstChild != nil && d.title == "" {
+					d.title = n.FirstChild.Data
+				}
+			case "meta":
+				if strings.EqualFold(attr(n, "name"), "description") {
+					d.description = attr(n, "content")
+				}
+			case "base":
+				if u := resolveLink(source, attr(n, "href")); base == source && u != nil {
+					base = u
+				}
+			case "article":
+				article = n
+				articles++
+			}
+			if main == nil && (n.Data == "main" || attr(n, "role") == "main") {
+				main = n
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			scan(child)
+		}
+	}
+	scan(root)
+	// Prefer the main landmark, then a single article. Keep all articles on
+	// index pages and fall back to the body when the landmark is empty.
+	if main == nil && articles == 1 {
+		main = article
+	}
+	if main != nil {
+		d.render(main, base)
+	}
+	if d.body == "" {
+		d.render(root, base)
+	}
+	return nil
+}
+
+// Render the parsed DOM directly, preserving whitespace in code and delaying
+// separators so nested blocks and indented markup don't produce blank lines.
+type htmlText struct {
+	strings.Builder
+	base      *url.URL
+	separator string
+}
+
+func (d *document) render(root *html.Node, base *url.URL) {
+	r := htmlText{base: base}
+	r.node(root, false, false, 0)
+	d.body = strings.TrimSpace(r.String())
+	// Absolute links can expand well beyond the size of the input HTML.
+	if len(d.body) > maxSource {
+		d.limited = true
+		d.body = strings.ToValidUTF8(d.body[:maxSource], "")
+	}
+}
+
+func (r *htmlText) write(s string) {
+	if r.Len() > 0 {
+		r.WriteString(r.separator)
+	}
+	r.separator = ""
+	r.WriteString(s)
+}
+
+func (r *htmlText) text(s string) {
+	trimmed := strings.TrimSpace(s)
+	if r.separator == "" && len(strings.TrimLeftFunc(s, unicode.IsSpace)) < len(s) {
+		r.separator = " "
+	}
+	if trimmed != "" {
+		r.write(strings.Join(strings.Fields(trimmed), " "))
+		if len(strings.TrimRightFunc(s, unicode.IsSpace)) < len(s) {
+			r.separator = " "
+		}
+	}
+}
+
+func (r *htmlText) node(n *html.Node, pre, inContent bool, ordinal int) {
+	if r.Len() > maxSource {
+		return
+	}
+	switch n.Type {
+	case html.TextNode:
+		if pre {
+			r.write(n.Data)
+		} else {
+			r.text(n.Data)
+		}
+		return
+	case html.ElementNode:
+		if hidden(n) || n.Data == "head" || (n.Data == "header" && !inContent) {
+			return
+		}
+		inContent = inContent || n.Data == "main" || n.Data == "article" || attr(n, "role") == "main"
+	case html.DocumentNode:
+		// Walk the entire body when no main landmark was available.
+	default:
+		return
+	}
+	var suffix string
+	block := false
+	switch n.Data {
+	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br":
+		block = true
+		r.separator = "\n"
+	case "h1", "h2", "h3", "h4", "h5", "h6":
+		block = true
+		r.separator = "\n"
+		r.write(strings.Repeat("#", int(n.Data[1]-'0')))
+		r.separator = " "
+	case "li":
+		block = true
+		r.separator = "\n"
+		if ordinal > 0 {
+			r.write(fmt.Sprintf("%d.", ordinal))
+		} else {
+			r.write("-")
+		}
+		r.separator = " "
+	case "td", "th":
+		if r.separator != "\n" {
+			r.write(" | ")
+		}
+	case "pre":
+		pre, block = true, true
+		r.separator = "\n"
+		r.write("```\n")
+		suffix = "\n```"
+	case "code":
+		if !pre {
+			r.write("`")
+			suffix = "`"
+		}
+	case "a":
+		if u := resolveLink(r.base, attr(n, "href")); !pre && u != nil {
+			r.write("[")
+			suffix = "](" + u.String() + ")"
+		}
+	case "img":
+		r.text(attr(n, "alt"))
+	}
+	item := 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if n.Data == "ol" && c.Type == html.ElementNode && c.Data == "li" {
+			item++
+		}
+		r.node(c, pre, inContent, item)
+	}
+	if suffix != "" {
+		r.write(suffix)
+	}
+	if block {
+		r.separator = "\n"
+	}
+}
