@@ -120,6 +120,8 @@ func TestFetchTextFormats(t *testing.T) {
 		{"header wins", "text/html; charset=utf-8", "<meta charset=windows-1252><p>café", "café"},
 		{"BOM wins", "text/html", "\ufeff<meta charset=windows-1252><p>café", "café"},
 		{"BOM overrides HTTP charset", "text/html; charset=windows-1252", "\ufeff<p>café 🌍", "café 🌍"},
+		{"query delimiters", "text/html", `<a href="https://example.org/?q=&lt;a&gt;&amp;t=%3C">label</a>`, `[label](https://example.org/?q=%3Ca%3E&t=%3C)`},
+		{"query entities", "text/html", `<a href="https://example.org/?q=&amp;copy;&amp;t=&amp;#42;">label</a>`, `[label](https://example.org/?q=\&copy;&t=\&#42;)`},
 		{"closing parenthesis", "text/html", `<a href="https://example.org/a)b">label</a>`, `[label](https://example.org/a\)b)`},
 		{"opening parenthesis", "text/html", `<a href="https://example.org/?q=(a&amp;x=%29">label</a>`, `[label](https://example.org/?q=\(a&x=%29)`},
 		{"invalid meta ignored", "text/html", "<meta charset=unknown><p>café", "café"},

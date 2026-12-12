@@ -24,7 +24,19 @@ func attr(n *html.Node, name string) string {
 }
 
 // Escape Markdown syntax without changing the URL's percent-encoded bytes.
-var linkDestination = strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`, " ", "%20")
+var (
+	linkDelimiters = strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`, " ", "%20", "<", "%3C", ">", "%3E")
+	linkEntity     = regexp.MustCompile(`&(?:[A-Za-z][A-Za-z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);`)
+)
+
+func linkDestination(u *url.URL) string {
+	s := linkDelimiters.Replace(u.String())
+	// Protect literal entities without adding escapes to ordinary query separators.
+	if strings.Contains(s, "&") && strings.Contains(s, ";") {
+		s = linkEntity.ReplaceAllString(s, `\$0`)
+	}
+	return s
+}
 
 // Resolve links for display only. Never fetch embedded resources or follow links.
 func resolveLink(base *url.URL, href string) *url.URL {
@@ -356,7 +368,7 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 			if card {
 				r.separator = "\n"
 			}
-			r.write("[" + label.String() + "](" + linkDestination.Replace(u.String()) + ")")
+			r.write("[" + label.String() + "](" + linkDestination(u) + ")")
 			if card {
 				r.separator = "\n"
 			}
