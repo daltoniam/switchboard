@@ -119,6 +119,8 @@ func TestFetchTextFormats(t *testing.T) {
 		{"meta charset", "text/html", "<meta charset=windows-1252><p>caf\xe9 \x80</p>", "café €"},
 		{"meta http equiv", "text/html", "<meta content='text/html; charset=iso-8859-1' http-equiv='Content-Type'/><p>caf\xe9", "café"},
 		{"header wins", "text/html; charset=utf-8", "<meta charset=windows-1252><p>café", "café"},
+		{"UTF-16LE BOM wins", "text/html; charset=utf-8", "\xff\xfe<\x00p\x00>\x00\xe9\x00", "é"},
+		{"UTF-16BE BOM wins", "text/html; charset=windows-1252", "\xfe\xff\x00<\x00p\x00>\x00\xe9", "é"},
 		{"BOM wins", "text/html", "\ufeff<meta charset=windows-1252><p>café", "café"},
 		{"BOM overrides HTTP charset", "text/html; charset=windows-1252", "\ufeff<p>café 🌍", "café 🌍"},
 		{"query delimiters", "text/html", `<a href="https://example.org/?q=&lt;a&gt;&amp;t=%3C">label</a>`, `[label](https://example.org/?q=%3Ca%3E&t=%3C)`},
