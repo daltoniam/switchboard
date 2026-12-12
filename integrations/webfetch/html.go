@@ -21,6 +21,9 @@ func attr(n *html.Node, name string) string {
 	return ""
 }
 
+// Escape Markdown syntax without changing the URL's percent-encoded bytes.
+var linkDestination = strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`, " ", "%20")
+
 // Resolve links for display only. Never fetch embedded resources or follow links.
 func resolveLink(base *url.URL, href string) *url.URL {
 	href = strings.TrimSpace(href)
@@ -248,7 +251,7 @@ func (r *htmlText) node(n *html.Node, pre, inContent bool, ordinal int) {
 	case "a":
 		if u := resolveLink(r.base, attr(n, "href")); !pre && u != nil {
 			r.write("[")
-			suffix = "](" + u.String() + ")"
+			suffix = "](" + linkDestination.Replace(u.String()) + ")"
 		}
 	case "img":
 		r.text(attr(n, "alt"))
