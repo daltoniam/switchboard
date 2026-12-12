@@ -136,6 +136,8 @@ func TestFetchTextFormats(t *testing.T) {
 		{"literal markdown", "text/html", `<p>[example](https://example.org) *stars* _under_ &lt;b&gt;</p>`, `\[example\](https://example.org) \*stars\* \_under\_ \<b\>`},
 		{"image alt", "text/html", `<img alt="[x] *literal*">`, `\[x\] \*literal\*`},
 		{"ordinary punctuation", "text/html", `<p>1.2.3</p><p>-4</p><p>.env</p>`, "1.2.3\n-4\n.env"},
+		{"literal entities", "text/html", `<p>Read &amp; learn &amp;copy; &amp;#42;</p>`, `Read & learn \&copy; \&#42;`},
+		{"literal heading hashes", "text/html", `<h1>#</h1><h2>Topic <span>##</span></h2>`, "# \\#\n## Topic \\#\\#"},
 		{"literal markers", "text/html", "<p># title</p><p>- item</p><p>1. item</p>", "\\# title\n\\- item\n1\\. item"},
 		{"card anchor", "text/html", `<a href="https://example.org/post"><h2>Post</h2><p>Read <span hidden>noise</span>more</p></a>`, `[Post Read more](https://example.org/post)`},
 		{"inline code label", "text/html", "<a href='https://example.org/a'><code>a\nb</code></a>", "[`a b`](https://example.org/a)"},

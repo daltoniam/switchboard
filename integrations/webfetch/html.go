@@ -26,14 +26,18 @@ func attr(n *html.Node, name string) string {
 // Escape Markdown syntax without changing the URL's percent-encoded bytes.
 var (
 	linkDelimiters = strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`, " ", "%20", "<", "%3C", ">", "%3E")
-	linkEntity     = regexp.MustCompile(`&(?:[A-Za-z][A-Za-z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);`)
+	entityRef      = regexp.MustCompile(`&(?:[A-Za-z][A-Za-z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);`)
 )
 
 func linkDestination(u *url.URL) string {
-	s := linkDelimiters.Replace(u.String())
-	// Protect literal entities without adding escapes to ordinary query separators.
+	return escapeEntities(linkDelimiters.Replace(u.String()))
+}
+
+// The HTML parser has already decoded references once. Protect literal entities
+// from a second decoding in Markdown without escaping ordinary ampersands.
+func escapeEntities(s string) string {
 	if strings.Contains(s, "&") && strings.Contains(s, ";") {
-		s = linkEntity.ReplaceAllString(s, `\$0`)
+		s = entityRef.ReplaceAllString(s, `\$0`)
 	}
 	return s
 }
@@ -174,6 +178,7 @@ type htmlText struct {
 	separator   string
 	indent      string
 	afterMarker bool
+	heading     bool
 }
 
 func (d *document) render(root *html.Node, base *url.URL) {
@@ -212,8 +217,10 @@ func (r *htmlText) text(s string) {
 		r.separator = " "
 	}
 	if trimmed != "" {
-		text := literalText.Replace(strings.Join(strings.Fields(trimmed), " "))
-		if r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
+		text := escapeEntities(literalText.Replace(strings.Join(strings.Fields(trimmed), " ")))
+		if r.heading {
+			text = strings.ReplaceAll(text, "#", `\#`)
+		} else if r.Len() == 0 || r.afterMarker || strings.HasSuffix(r.separator, "\n") {
 			if match := blockMarker.FindStringSubmatch(text); match != nil {
 				pos := len(match[1])
 				text = text[:pos] + `\` + text[pos:]
@@ -330,7 +337,7 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 	default:
 		return
 	}
-	indent := r.indent
+	indent, heading := r.indent, r.heading
 	block := false
 	switch n.Data {
 	case "p", "div", "section", "article", "header", "blockquote", "ul", "ol", "dl", "dd", "dt", "tr", "table", "hr", "br":
@@ -340,7 +347,7 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 			r.separator = "\n\n"
 		}
 	case "h1", "h2", "h3", "h4", "h5", "h6":
-		block = true
+		block, r.heading = true, true
 		r.separator = "\n"
 		r.write(strings.Repeat("#", int(n.Data[1]-'0')))
 		r.separator = " "
@@ -389,6 +396,7 @@ func (r *htmlText) node(n *html.Node, inContent bool, ordinal int) {
 			item++
 		}
 	}
+	r.heading = heading
 	if n.Data == "li" {
 		r.indent = indent
 		r.afterMarker = false
