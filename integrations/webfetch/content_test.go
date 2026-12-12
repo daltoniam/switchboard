@@ -152,6 +152,8 @@ func TestFetchTextFormats(t *testing.T) {
 		{"card anchor", "text/html", `<a href="https://example.org/post"><h2>Post</h2><p>Read <span hidden>noise</span>more</p></a>`, `[Post Read more](https://example.org/post)`},
 		{"inline code label", "text/html", "<a href='https://example.org/a'><code>a\nb</code></a>", "[`a b`](https://example.org/a)"},
 		{"adjacent cards", "text/html", `<a href="https://example.org/a"><div><img alt="[a]"></div></a><a href="https://example.org/b"><h3>B</h3></a>`, "[\\[a\\]](https://example.org/a)\n[B](https://example.org/b)"},
+		{"bare before ordered", "text/html", `Intro<ol start="3"><li>Third</li></ol>`, "Intro\n\n3. Third"},
+		{"nested ordered start", "text/html", `<ul><li>Intro<ol><li value="3">Third</li></ol></li></ul>`, "- Intro\n\n  3. Third"},
 		{"ordered start", "text/html", `<ol start="7"><li>Continue</li><li>Finish</li></ol>`, "7. Continue\n8. Finish"},
 		{"ordered value", "text/html", `<ol><li value="10">ten<li>eleven<li value="bad">twelve</ol>`, "10. ten\n11. eleven\n12. twelve"},
 		{"reversed value", "text/html", `<ol reversed><li>three<li value="7">seven<li>six</ol>`, "- 3\\. three\n- 7\\. seven\n- 6\\. six"},

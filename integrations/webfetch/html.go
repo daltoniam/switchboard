@@ -490,6 +490,10 @@ func (r *htmlText) node(n *html.Node, inContent bool, marker string) {
 	var markers []string
 	if n.Data == "ol" {
 		markers = listMarkers(n)
+		// Only a list starting at 1 can interrupt a CommonMark paragraph.
+		if len(markers) > 0 && markers[0] != "1." {
+			r.separator = "\n\n"
+		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		var childMarker string
