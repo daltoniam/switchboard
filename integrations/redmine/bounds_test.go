@@ -51,7 +51,7 @@ func TestDecodedResponseBoundary(t *testing.T) {
 }
 
 func TestExactDescriptionBounds(t *testing.T) {
-	for _, description := range []string{"", "Full description: **untrusted**\n```\nhttps://untrusted.invalid/", strings.Repeat("a", 8192), strings.Repeat("a", 8193), "Long description " + strings.Repeat("界", 9000)} {
+	for _, description := range []string{"", "Full description: **untrusted**\n```\nhttps://untrusted.invalid/", strings.Repeat("a", 8192), strings.Repeat("a", 8193), "Long description: " + strings.Repeat("界", 9000)} {
 		t.Run(fmt.Sprintf("bytes=%d", len(description)), func(t *testing.T) {
 			var source map[string]any
 			require.NoError(t, json.Unmarshal([]byte(fixtureIssue), &source))
@@ -76,6 +76,39 @@ func TestExactDescriptionBounds(t *testing.T) {
 			require.Equal(t, want, data["description"])
 			require.Equal(t, len(description) > 8192, data["description_truncated"])
 			require.Equal(t, len(description) > 8192, data["truncated"])
+		})
+	}
+}
+
+func TestPaginationBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		offset, count int
+		total         int
+		next          any
+		truncated     bool
+	}{
+		{name: "continue_at_maximum", offset: 9999, count: 1, total: 10050, next: float64(10000)},
+		{name: "cross_maximum", offset: 9995, count: 20, total: 10050, truncated: true},
+		{name: "start_at_maximum", offset: 10000, count: 20, total: 10050, truncated: true},
+		{name: "complete_at_maximum", offset: 10000, count: 1, total: 10001},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			items := strings.TrimSuffix(strings.Repeat(fixtureIssue+",", test.count), ",")
+			adapter := configured(t, func(w http.ResponseWriter, request *http.Request) {
+				offset := request.URL.Query().Get("offset")
+				require.Contains(t, []string{fmt.Sprint(test.offset), fmt.Sprint(test.next)}, offset)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"issues":[%s],"total_count":%d,"offset":%s,"limit":20}`, items, test.total, offset)
+			})
+			data := executeOK(t, adapter, "redmine_list_issues", map[string]any{"offset": test.offset})
+			require.Equal(t, test.next, data["next_offset"])
+			require.Equal(t, test.truncated, data["truncated"])
+			if test.next != nil {
+				next := test.next.(float64)
+				nextData := executeOK(t, adapter, "redmine_list_issues", map[string]any{"offset": next})
+				require.Equal(t, next, nextData["offset"])
+			}
 		})
 	}
 }

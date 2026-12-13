@@ -50,6 +50,7 @@ type issuePage struct {
 	Offset     int64          `json:"offset"`
 	Limit      int64          `json:"limit"`
 	NextOffset *int64         `json:"next_offset"`
+	Truncated  bool           `json:"truncated"`
 }
 
 func (r *redmine) summarize(item upstreamIssue) (issueSummary, error) {
@@ -144,7 +145,11 @@ func listIssues(ctx context.Context, r *redmine, args map[string]any) (*mcp.Tool
 	}
 	if offset+count < result.TotalCount {
 		next := offset + count
-		result.NextOffset = &next
+		if next <= 10000 {
+			result.NextOffset = &next
+		} else {
+			result.Truncated = true
+		}
 	}
 	return boundedResult(result)
 }

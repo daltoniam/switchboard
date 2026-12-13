@@ -38,8 +38,7 @@ func TestFieldCompactionSpecs_Shape(t *testing.T) {
 				adapter.projectID = 7
 				summary, err := adapter.summarize(item)
 				require.NoError(t, err)
-				next := int64(1)
-				input, err = json.Marshal(issuePage{Issues: []issueSummary{summary}, TotalCount: 2, Limit: 1, NextOffset: &next})
+				input, err = json.Marshal(issuePage{Issues: []issueSummary{summary}, TotalCount: 10050, Offset: 10000, Limit: 1, Truncated: true})
 				require.NoError(t, err)
 			}
 			data, err := mcp.CompactJSON(input, fields)
@@ -50,6 +49,8 @@ func TestFieldCompactionSpecs_Shape(t *testing.T) {
 			var projected map[string]any
 			require.NoError(t, json.Unmarshal(data, &projected))
 			if test.name == "redmine_list_issues" {
+				require.Equal(t, true, projected["truncated"])
+				require.Nil(t, projected["next_offset"])
 				item := projected["issues"].([]any)[0].(map[string]any)
 				require.Equal(t, float64(42), item["id"])
 				require.Equal(t, map[string]any{"id": float64(7), "name": "Release"}, item["project"])

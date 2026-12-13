@@ -265,20 +265,21 @@ func TestHTTPFailuresAndBounds(t *testing.T) {
 		})
 	}
 	for _, test := range []struct {
-		name    string
-		handler http.HandlerFunc
+		name      string
+		handler   http.HandlerFunc
+		wantError string
 	}{
 		{"html", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
-			_, _ = io.WriteString(w, "SECRET_SENTINEL")
-		}},
+			_, _ = io.WriteString(w, `{"issues":[`+fixtureIssue+`],"total_count":1,"offset":0,"limit":100}`)
+		}, "expected JSON response"},
 		{"gzip_overflow", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Encoding", "gzip")
 			writer := gzip.NewWriter(w)
-			_, _ = io.WriteString(writer, strings.Repeat("x", 2*1024*1024+1))
+			_, _ = io.WriteString(writer, `{"issues":[`+fixtureIssue+`],"total_count":1,"offset":0,"limit":100,"ignored":"`+strings.Repeat("x", 2*1024*1024)+`"}`)
 			require.NoError(t, writer.Close())
-		}},
+		}, "exceeds 2 MiB decoded limit"},
 		{"output_overflow", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			items := make([]string, 100)
@@ -286,13 +287,14 @@ func TestHTTPFailuresAndBounds(t *testing.T) {
 				items[index] = strings.Replace(fixtureIssue, "Release readiness", strings.Repeat("界", 512), 1)
 			}
 			_, _ = io.WriteString(w, `{"issues":[`+strings.Join(items, ",")+`],"total_count":100,"offset":0,"limit":100}`)
-		}},
+		}, "exceeds 40 KiB limit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			adapter := configured(t, test.handler)
 			result, err := adapter.Execute(t.Context(), "redmine_list_issues", map[string]any{"limit": 100})
 			require.NoError(t, err)
 			require.True(t, result.IsError)
+			require.Contains(t, result.Data, test.wantError)
 			require.NotContains(t, result.Data, "SECRET_SENTINEL")
 		})
 	}
@@ -328,8 +330,22 @@ func TestTLSAndRedirect(t *testing.T) {
 	})
 	require.False(t, adapter.Healthy(t.Context()))
 	require.Zero(t, leaked.Load())
-	adapter.client.Transport.(*http.Transport).TLSClientConfig.RootCAs = nil
+}
+
+func TestTLSCertificateVerification(t *testing.T) {
+	var calls atomic.Int32
+	adapter := configured(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"issues":[],"total_count":0,"offset":0,"limit":1}`)
+	})
+	require.True(t, adapter.Healthy(t.Context()))
+	require.EqualValues(t, 1, calls.Load())
+	trustedTransport := adapter.client.Transport
+	require.NoError(t, adapter.Configure(t.Context(), mcp.Credentials{"base_url": adapter.baseURL, "api_key": adapter.apiKey, "project_id": "7"}))
+	require.NotSame(t, trustedTransport, adapter.client.Transport)
 	require.False(t, adapter.Healthy(t.Context()))
+	require.EqualValues(t, 1, calls.Load())
 }
 
 func TestTextBounds(t *testing.T) {
