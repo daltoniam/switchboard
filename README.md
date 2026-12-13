@@ -480,6 +480,10 @@ Environment variables override credential values but do not change the durable e
 | OpenProject | `api_token` | `OPENPROJECT_API_TOKEN` (dedicated non-admin account with effective View work packages permission only) |
 | OpenProject | `workspace_id` | `OPENPROJECT_WORKSPACE_ID` (required positive numeric ID of the selected project) |
 | OpenProject | `ca_cert` | `OPENPROJECT_CA_CERT` (optional PEM CA certificate; TLS verification stays enabled) |
+| [Redmine](docs/redmine.md) | `base_url` | `REDMINE_BASE_URL` (required trusted HTTPS Redmine 6.1 installation URL, retaining any subpath) |
+| Redmine | `api_key` | `REDMINE_API_KEY` (dedicated non-admin account with only View issues; audit all additive grants) |
+| Redmine | `project_id` | `REDMINE_PROJECT_ID` (required positive numeric project ID) |
+| Redmine | `ca_cert` | `REDMINE_CA_CERT` (optional PEM CA certificates; TLS verification stays enabled) |
 | [ntfy](docs/ntfy.md) | `base_url` | `NTFY_BASE_URL` (required trusted HTTPS self-hosted server) |
 | ntfy | `topic` | `NTFY_TOPIC` (required fixed private topic) |
 | ntfy | `api_token` | `NTFY_API_TOKEN` (dedicated non-admin user token with read-only topic ACL) |

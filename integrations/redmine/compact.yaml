@@ -1,0 +1,6 @@
+version: 1
+tools:
+  redmine_list_issues:
+    spec: [issues, total_count, offset, limit, next_offset, truncated]
+  redmine_get_issue:
+    spec: [id, subject, project.id, project.name, tracker.id, tracker.name, status.id, status.name, status.is_closed, priority.id, priority.name, created_on, updated_on, closed_on, description, description_truncated, truncated]

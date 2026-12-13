@@ -101,6 +101,7 @@ import (
 	"github.com/daltoniam/switchboard/integrations/prometheus"
 	"github.com/daltoniam/switchboard/integrations/ramp"
 	"github.com/daltoniam/switchboard/integrations/recoll"
+	"github.com/daltoniam/switchboard/integrations/redmine"
 	"github.com/daltoniam/switchboard/integrations/render"
 	"github.com/daltoniam/switchboard/integrations/rwx"
 	"github.com/daltoniam/switchboard/integrations/salesforce"
@@ -369,6 +370,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		airflow.New(),
 		jenkins.New(),
 		openproject.New(),
+		redmine.New(),
 		argoworkflows.New(),
 		semaphoreui.New(),
 		nexus.New(),

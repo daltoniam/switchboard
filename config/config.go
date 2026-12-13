@@ -21,6 +21,12 @@ const (
 // When an env var is set, it overrides the corresponding JSON config value.
 // These use standard/conventional env var names where they exist.
 var envMapping = map[string]map[string]string{
+	"redmine": {
+		"base_url":   "REDMINE_BASE_URL",
+		"api_key":    "REDMINE_API_KEY",
+		"project_id": "REDMINE_PROJECT_ID",
+		"ca_cert":    "REDMINE_CA_CERT",
+	},
 	"openproject": {
 		"base_url":     "OPENPROJECT_BASE_URL",
 		"api_token":    "OPENPROJECT_API_TOKEN",
@@ -502,6 +508,10 @@ func configPath() (string, error) {
 func defaultConfig() *mcp.Config {
 	return &mcp.Config{
 		Integrations: map[string]*mcp.IntegrationConfig{
+			"redmine": {
+				Enabled:     false,
+				Credentials: mcp.Credentials{"base_url": "", "api_key": "", "project_id": "", "ca_cert": ""},
+			},
 			"openproject": {
 				Enabled:     false,
 				Credentials: mcp.Credentials{"base_url": "", "api_token": "", "workspace_id": "", "ca_cert": ""},
