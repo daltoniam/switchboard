@@ -153,6 +153,7 @@ func TestUIOpenProject(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/hal+json")
 		switch r.URL.EscapedPath() {
+		// OpenProject v17 serves project work packages under /workspaces/{id}; /projects/{id}/work_packages is a deprecated alias.
 		case "/openproject/api/v3/workspaces/7/work_packages":
 			query := r.URL.Query()
 			if len(query) != 4 || query.Get("sortBy") != `[["id","asc"]]` {

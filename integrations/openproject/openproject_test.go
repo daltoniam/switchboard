@@ -425,6 +425,7 @@ func TestRequestAndProjection(t *testing.T) {
 		body  string
 		want  map[string]any
 	}{
+		// OpenProject v17 serves project work packages under /workspaces/{id}; /projects/{id}/work_packages is a deprecated alias.
 		{"openproject_list_work_packages", nil, "/openproject/api/v3/workspaces/7/work_packages", map[string][]string{"offset": {"1"}, "pageSize": {"20"}, "filters": {"[]"}, "sortBy": {`[["id","asc"]]`}}, collectionFixture(1, 1, 1, 20, workPackageFixture), listJSON(1, 1, 1, 20, 1, 0, nil, summaryJSON())},
 		{"openproject_list_work_packages", map[string]any{"subject_or_id": search, "page": 2, "limit": 1}, "/openproject/api/v3/workspaces/7/work_packages", map[string][]string{"offset": {"2"}, "pageSize": {"1"}, "filters": {string(searchFilters)}, "sortBy": {`[["id","asc"]]`}}, collectionFixture(3, 1, 2, 1, workPackageFixture), listJSON(3, 1, 2, 1, 1, 0, float64(3), summaryJSON())},
 		{"openproject_get_work_package", map[string]any{"id": json.Number("42")}, "/openproject/api/v3/work_packages/42", map[string][]string{}, workPackageFixture, detailJSON()},

@@ -173,7 +173,7 @@ func listWorkPackages(ctx context.Context, o *openproject, args map[string]any) 
 			Elements []upstreamWorkPackage `json:"elements"`
 		} `json:"_embedded"`
 	}
-	path := "/api/v3/workspaces/" + strconv.FormatInt(o.workspaceID, 10) + "/work_packages"
+	path := workspaceWorkPackagesPath(o.workspaceID)
 	if err := o.get(ctx, path, query, &response); err != nil {
 		return mcp.ErrResult(err)
 	}
@@ -251,4 +251,14 @@ func boundedResult(value any) (*mcp.ToolResult, error) {
 		return mcp.ErrResult(fmt.Errorf("openproject: projected response exceeds 40 KiB; request a smaller list limit or shorter source content"))
 	}
 	return result, nil
+}
+
+// workspaceWorkPackagesPath is the project-scoped work package collection.
+// OpenProject v17 serves it under /workspaces/{id}; the older
+// /projects/{id}/work_packages route is a deprecated alias of it (see
+// docs/api/apiv3/paths/project_work_packages.yml at v17.9.2 and
+// docs/openproject.md). A work package's _links.project still points at
+// /projects/{id}, so the two namespaces differ on purpose.
+func workspaceWorkPackagesPath(workspaceID int64) string {
+	return "/api/v3/workspaces/" + strconv.FormatInt(workspaceID, 10) + "/work_packages"
 }
