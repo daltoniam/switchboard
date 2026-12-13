@@ -24,6 +24,7 @@ import (
 type mockConfigService struct {
 	cfg                 *mcp.Config
 	setIntegrationCalls int
+	getIntegrationCalls map[string]int
 }
 
 func newMockConfigService(integrations map[string]*mcp.IntegrationConfig) *mockConfigService {
@@ -35,6 +36,9 @@ func (m *mockConfigService) Save() error                  { return nil }
 func (m *mockConfigService) Get() *mcp.Config             { return m.cfg }
 func (m *mockConfigService) Update(cfg *mcp.Config) error { m.cfg = cfg; return nil }
 func (m *mockConfigService) GetIntegration(name string) (*mcp.IntegrationConfig, bool) {
+	if m.getIntegrationCalls != nil {
+		m.getIntegrationCalls[name]++
+	}
 	ic, ok := m.cfg.Integrations[name]
 	return ic, ok
 }
@@ -3474,41 +3478,30 @@ func TestABAC_SearchFiltersToolsByGlob(t *testing.T) {
 }
 
 func TestABAC_ScoredSearchFiltersToolsByGlob(t *testing.T) {
-	mi := &mockIntegration{
-		name:    "github",
-		healthy: true,
-		tools: []mcp.ToolDefinition{
-			{Name: mcp.ToolName("github_list_issues"), Description: "List issues for a repository"},
-			{Name: mcp.ToolName("github_delete_repo"), Description: "Delete a repository"},
-		},
+	github := &mcp.IntegrationConfig{Enabled: true, ToolGlobs: []string{"github_list_*"}}
+	cfg := newMockConfigService(map[string]*mcp.IntegrationConfig{"github": github})
+	cfg.getIntegrationCalls = make(map[string]int)
+	tools := []toolWithIntegration{
+		{Integration: "github", Tool: mcp.ToolDefinition{Name: "github_list_issues"}},
+		{Integration: "linear", Tool: mcp.ToolDefinition{Name: "linear_list_issues"}},
+		{Integration: "github", Tool: mcp.ToolDefinition{Name: "github_delete_issues"}},
+		{Integration: "linear", Tool: mcp.ToolDefinition{Name: "linear_search_issues"}},
 	}
-	bg := &mockIntegration{
-		name:    "testbg",
-		healthy: true,
-		tools:   diverseMockTools(),
+	services := &mcp.Services{Config: cfg, Registry: newMockRegistry()}
+	s := &Server{services: services, allTools: tools, idf: computeIDF(tools)}
+	search := func(integration string) []string {
+		req := searchRequest(map[string]any{"query": "issues", "integration": integration})
+		result, err := s.handleSearch(t.Context(), req)
+		require.NoError(t, err)
+		return searchToolNames(t, parseSearchResponse(t, result))
 	}
 
-	reg := newMockRegistry()
-	reg.Register(mi)
-	reg.Register(bg)
+	assert.Equal(t, []string{"github_list_issues", "linear_list_issues", "linear_search_issues"}, search(""))
+	assert.Equal(t, map[string]int{"github": 1, "linear": 1}, cfg.getIntegrationCalls)
 
-	cfgIntegrations := map[string]*mcp.IntegrationConfig{
-		"github": {Enabled: true, Credentials: mcp.Credentials{"token": "test"}, ToolGlobs: []string{"github_list_*"}},
-		"testbg": {Enabled: true, Credentials: mcp.Credentials{"token": "test"}},
-	}
-	services := &mcp.Services{Config: newMockConfigService(cfgIntegrations), Registry: reg}
-	s := New(services)
-
-	// Scored search with a query should respect ABAC globs.
-	result, err := s.handleSearch(context.Background(), searchRequest(map[string]any{
-		"query": "github",
-	}))
-	require.NoError(t, err)
-	resp := parseSearchResponse(t, result)
-	names := searchToolNames(t, resp)
-
-	assert.Contains(t, names, "github_list_issues", "allowed tool should appear in scored search")
-	assert.NotContains(t, names, "github_delete_repo", "blocked tool should NOT appear in scored search")
+	github.ToolGlobs = []string{"github_delete_*"}
+	assert.Equal(t, []string{"github_delete_issues"}, search("github"))
+	assert.Equal(t, map[string]int{"github": 2, "linear": 1}, cfg.getIntegrationCalls)
 }
 
 func TestABAC_ExecuteRejectsBlockedTool(t *testing.T) {

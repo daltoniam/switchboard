@@ -757,11 +757,16 @@ func (s *Server) scoredSearch(query, integration string) []searchToolInfo {
 	s.searchMu.RUnlock()
 
 	var candidates []toolWithIntegration
+	configs := make(map[string]*mcp.IntegrationConfig)
 	for _, ti := range allTools {
 		if integration != "" && ti.Integration != integration {
 			continue
 		}
-		ic, _ := s.services.Config.GetIntegration(ti.Integration)
+		ic, seen := configs[ti.Integration]
+		if !seen {
+			ic, _ = s.services.Config.GetIntegration(ti.Integration)
+			configs[ti.Integration] = ic
+		}
 		if ic != nil && !ic.ToolAllowed(mcp.ToolName(ti.Tool.Name)) {
 			continue
 		}
