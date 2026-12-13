@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	playwright "github.com/mxschmitt/playwright-go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,18 +70,18 @@ func TestUIRedmine(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		require.Equal(t, http.MethodGet, request.Method)
-		require.Empty(t, request.Header.Get("Authorization"))
-		require.Empty(t, request.Header.Get("X-Redmine-Switch-User"))
+		assert.Equal(t, http.MethodGet, request.Method)
+		assert.Empty(t, request.Header.Get("Authorization"))
+		assert.Empty(t, request.Header.Get("X-Redmine-Switch-User"))
 		w.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
 		case "/redmine/issues.json":
-			require.Equal(t, "7", request.URL.Query().Get("project_id"))
-			require.Equal(t, "!*", request.URL.Query().Get("op[subproject_id]"))
-			require.Equal(t, "o", request.URL.Query().Get("op[status_id]"))
+			assert.Equal(t, "7", request.URL.Query().Get("project_id"))
+			assert.Equal(t, "!*", request.URL.Query().Get("op[subproject_id]"))
+			assert.Equal(t, "o", request.URL.Query().Get("op[status_id]"))
 			_, _ = fmt.Fprintf(w, `{"issues":[%s],"total_count":1,"offset":0,"limit":%s}`, uiRedmineIssue, request.URL.Query().Get("limit"))
 		case "/redmine/issues/42.json":
-			require.Empty(t, request.URL.RawQuery)
+			assert.Empty(t, request.URL.RawQuery)
 			_, _ = io.WriteString(w, `{"issue":`+uiRedmineIssue+`}`)
 		default:
 			t.Errorf("unexpected Redmine endpoint")
