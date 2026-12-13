@@ -36,6 +36,7 @@ clients and integrations as this repo.
 - **~90% fewer tokens** via compaction, columnar reshape, and markdown rendering
 - **Any MCP client, any model** — Cursor, Claude Code, Codex, Windsurf, and others
 - **Bring your own integrations** with the Go `mcp.Integration` interface or Wasm plugins
+- **Mermaid diagrams** — agents call `display_mermaid` to validate a diagram, render a PNG in your light or dark theme, and open it, return it, or link to it ([docs](docs/diagrams.md))
 
 ## Installation
 
@@ -266,7 +267,7 @@ Reads and writes 1Password items through the official [1Password Go SDK](https:/
 
 Open `/integrations/onepassword/setup` and fill in one sign-in method:
 
-- **1Password desktop app (recommended on your own computer).** In the 1Password app open **Settings → Developer**, and under **Developer Integrations** turn on **Integrate with 1Password SDKs**. Enter the account name shown at the top of the 1Password sidebar (or the account ID) as `account_name`, or set `OP_ACCOUNT_NAME`. 1Password asks you to approve Switchboard; the approval lasts until 1Password locks or Switchboard is idle for 10 minutes, and covers every vault your account can open. Switchboard must run on the same computer in your session, not in Docker, over SSH or as a system service. The SDK reaches the app through cgo on macOS and Linux, so use a build made on that computer (`go install` or `make build`); prebuilt macOS and Linux downloads are built without CGO and can only use a service account. Windows downloads support both.
+- **1Password desktop app (recommended on your own computer).** In the 1Password app open **Settings → Developer**, and under **Developer Integrations** turn on **Integrate with 1Password SDKs**. Enter the account name shown at the top of the 1Password sidebar (or the account ID) as `account_name`, or set `OP_ACCOUNT_NAME`. 1Password asks you to approve Switchboard; the approval lasts until 1Password locks or Switchboard is idle for 10 minutes, and covers every vault your account can open. Switchboard must run on the same computer in your session, not in Docker, over SSH or as a system service. The SDK reaches the app through cgo on macOS and Linux. Prebuilt macOS downloads (Homebrew formula and cask, release archives) and Windows downloads support both methods. Prebuilt Linux downloads and Docker images are built without CGO and can only use a service account; on Linux, use a build made on that computer (`go install` or `make build`) for desktop sign-in.
 - **Service account (headless or shared servers).** Service accounts are created on 1Password.com in the browser, not in the desktop app: open the [service account wizard](https://start.1password.com/developer-tools/infrastructure-secrets/serviceaccount/), or go to **Developer → Directory**, select **Other** under Infrastructure Secrets Management, then **Create a Service Account**. Give it only the vaults Switchboard should see (read items is enough without the write tools) and copy its token (`ops_...`, shown once). Set `OP_SERVICE_ACCOUNT_TOKEN` or enter it as `service_account_token`. Service accounts cannot reach Personal, Private, Employee or the default Shared vault. See [Get started with service accounts](https://developer.1password.com/docs/service-accounts/get-started/).
 
 Set only one of the two; existing service account configurations keep working unchanged. Switchboard signs in on first use and keeps the session until the credentials change.
@@ -316,6 +317,14 @@ Connects to Panther, the cloud SIEM, for security alert triage, detections and r
 **Sign in with Panther** proxies Panther Remote MCP (beta) at `https://api.<instance>/mcp`. It needs Panther 1.124 or later and an `api.` subdomain; no admin setup is needed, because Switchboard signs in through a `localhost` redirect, which Panther always allows. Open `/integrations/panther/setup`, save the instance URL, and select **Sign in with Panther**. OAuth uses protected resource metadata, dynamic client registration as a public client, PKCE, and resource binding to `/mcp`; Panther documents no scope strings, so Switchboard requests the scopes the server advertises (none when it advertises none) and you pick permissions on Panther's consent screen. The tool list comes from Panther's server and depends on that consent; access classes come from its MCP annotations. Sign-in saves the refresh token, so Switchboard renews the login before it expires. A token set only through `PANTHER_MCP_ACCESS_TOKEN` is not renewed.
 
 **API token** mode works on any Panther version. Create a token under **Settings → Developer Tools → API Tokens** with Read Alerts, View Rules, View Policies, Query Data Lake, View Log Sources, Read User Info, and View Overview for the read tools; add Manage Alerts and Manage Rules or Manage Policies for the write tools. Paste it in the **API token** card, or set `PANTHER_API_TOKEN`. Saving a token clears a saved sign-in, signing in clears a saved token, and a token set through `PANTHER_API_TOKEN` wins over a saved sign-in. Changing the instance URL clears both. API token mode exposes 42 native tools (37 read, 5 write) over Panther's REST API, with GraphQL for the data lake, log sources, schemas, and metrics: alerts (list, get, events, comments, status, assignee, comment), rules, scheduled rules, simple rules, policies, and correlation rules (list, get, enable or disable), data lake databases, tables, columns, SQL queries with polling, query history and cancel, log sources, schemas, data models, global helpers, scheduled queries, users, roles, token permissions, and alert and ingestion metrics. Start with `panther_list_alerts`, `panther_list_rules`, `panther_list_databases`, or `panther_list_log_sources`. Lists take `cursor` and `limit` (default 25) and return `{results, next}`. `panther_query_data_lake` counts as a read because Panther runs data lake queries as a read-only database user.
+
+### Metabase (`metabase`)
+
+Connects to Metabase for BI and analytics: search saved questions, dashboards, and collections, browse databases and tables, and run queries. Metabase has two setup options on one setup page (`/integrations/metabase/setup`), and only one is active at a time. Both use the address you open Metabase at, such as `https://metabase.example.com` (a pasted `/api/metabase-mcp` endpoint is trimmed).
+
+**Sign in with Metabase** is for anyone, not only admins. It proxies Metabase's built-in MCP server at `<instance>/api/metabase-mcp`, which is on by default on every plan (admins can turn it off under **Admin → AI → MCP**). Save the URL and select **Sign in with Metabase**; you log in to Metabase and approve the connection, and tools act with your own Metabase permissions. OAuth uses Metabase's embedded authorization server: protected resource metadata, dynamic client registration as a public native client, PKCE (S256), resource binding to `/api/metabase-mcp`, and the five MCP scopes the resource advertises (`agent:content:read`, `agent:query:run`, `agent:content:write`, `agent:sql:run`, `agent:delivery:write`). Metabase locks the first two on its consent screen; untick the others to keep writes, raw SQL, or alerts and subscriptions off. The callback is `http://localhost:<port>/...` in your browser, so Metabase never connects to Switchboard: an instance reachable only over a VPN or Tailscale works as long as this machine can reach it. The URL must use HTTPS. Before redirecting, Switchboard checks the MCP endpoint and explains failures: a turned-off MCP server or AI features (with the admin setting to change), a URL that does not answer like Metabase (for example a proxy or a machine outside the tailnet), or a Site URL that differs from the saved URL. The tool list comes from Metabase's server (search, browse_collection, browse_data, get_content, execute_query, execute_sql, run_saved_question, the `*_write` tools, and others) and access classes come from its MCP annotations. Sign-in saves the refresh token, so Switchboard renews the login before it expires. A token set only through `METABASE_MCP_ACCESS_TOKEN` is not renewed.
+
+**API key** mode is unchanged and suits admins, plain HTTP instances, and headless servers. Only admins can create a key, under **Admin → Settings → Authentication → API keys**. Paste it in the **API key** card, or set `METABASE_API_KEY`. Saving a key clears a saved sign-in, signing in clears a saved key, and a key set through `METABASE_API_KEY` wins over a saved sign-in. Changing the URL clears both. Existing API key configurations keep working without changes. API key mode exposes 23 native tools (13 read, 4 write, 6 destructive: deletes, updates that can archive, and `metabase_execute_query`, since native SQL can change data).
 
 ### Environment Variables
 
@@ -374,8 +383,9 @@ Environment variables override credential values but do not change the durable e
 | [Render](docs/render.md) | `api_key` | `RENDER_API_KEY` (from Render Dashboard → Account Settings → API Keys) |
 | Render | `workspace_id` | `RENDER_WORKSPACE_ID` (optional default workspace, `tea-...` or `usr-...`) |
 | Render | `base_url` | `RENDER_MCP_BASE_URL` (optional, default `https://mcp.render.com`; a trailing `/mcp` is accepted) |
-| Metabase | `api_key` | `METABASE_API_KEY` |
+| Metabase | `api_key` | `METABASE_API_KEY` (selects API key mode) |
 | Metabase | `url` | `METABASE_URL` |
+| Metabase | `mcp_access_token` | `METABASE_MCP_ACCESS_TOKEN` (MCP OAuth token; not renewed when set only here) |
 | Paperless-ngx | `token` | `PAPERLESS_TOKEN` |
 | Paperless-ngx | `url` | `PAPERLESS_URL` |
 | Obsidian | `api_key` | `OBSIDIAN_API_KEY` |
@@ -526,7 +536,7 @@ Some integrations support OAuth flows through the web UI at `http://localhost:38
 | LikeC4 Excalidraw | Local Streamable HTTP MCP | Start `likec4-excalidraw`, then set `LIKEC4_EXCALIDRAW_BASE_URL` or enter the printed URL in the web UI; bearer token is optional. |
 | Datadog | API + App Key | Set `DD_API_KEY` and `DD_APP_KEY` env vars or enter in web UI |
 | AWS | IAM Credentials | Set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` env vars, or uses default credential chain |
-| Metabase | API Key | Set `METABASE_API_KEY` and `METABASE_URL` env vars or enter in web UI |
+| Metabase | MCP OAuth (PKCE) or API key | Web UI → metabase → Setup (Metabase URL, then Sign in with Metabase or the API key card), or set `METABASE_URL` with `METABASE_API_KEY` |
 | 1Password | Desktop app or service account token | Turn on Settings → Developer → Integrate with 1Password SDKs in the 1Password app and set `OP_ACCOUNT_NAME`, or create a service account on 1Password.com (Developer → Directory) and set `OP_SERVICE_ACCOUNT_TOKEN`; or use the setup page; enable explicitly |
 | GroupMe | Access Token | Copy the Access Token from [dev.groupme.com](https://dev.groupme.com) and set `GROUPME_ACCESS_TOKEN` or enter it in the web UI; enable explicitly |
 | Discord | Bot Token | Create a bot in the Discord Developer Portal, enable the Message Content intent, invite it to a server, and set `DISCORD_BOT_TOKEN` or enter it in the web UI; enable explicitly. See [Discord setup](docs/discord-setup.md) |
@@ -579,7 +589,7 @@ Install [air](https://github.com/air-verse/air) for live-reload during developme
 go install github.com/air-verse/air@latest
 ```
 
-Install the Playwright Chromium driver (optional — enables browser-based integrations):
+Install the Playwright Chromium driver (optional — enables browser-based integrations and `display_mermaid` rendering):
 
 ```bash
 go run github.com/mxschmitt/playwright-go/cmd/playwright install chromium

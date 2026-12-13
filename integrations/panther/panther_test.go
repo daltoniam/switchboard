@@ -370,7 +370,7 @@ func TestModeSwitching(t *testing.T) {
 	require.NoError(t, p.Configure(context.Background(), mcp.Credentials{"instance_url": f.server.URL, "api_token": "tok", "mcp_access_token": fixtureToken}))
 	assert.NotNil(t, p.native, "an API token wins over a saved sign-in")
 	assert.Nil(t, p.hosted)
-	assert.Error(t, hosted.lifetime.Err(), "the replaced session is ended")
+	assert.True(t, hosted.Ended(), "the replaced session is ended")
 	_, ok := findTool(p.Tools(), "panther_list_rules")
 	assert.True(t, ok)
 
@@ -400,16 +400,16 @@ func TestSignIn_NewTokenRereadsTools(t *testing.T) {
 	p := signedIn(t, f)
 	require.True(t, p.Healthy(context.Background()))
 	hosted := p.hosted
-	_, known := hosted.cachedTools()
+	_, known := hosted.Cached()
 	require.True(t, known)
 
 	require.NoError(t, p.Configure(context.Background(), mcp.Credentials{"instance_url": f.server.URL, "mcp_access_token": fixtureToken}))
-	_, known = hosted.cachedTools()
+	_, known = hosted.Cached()
 	assert.True(t, known, "the same login keeps its tool list")
 
 	require.NoError(t, p.Configure(context.Background(), mcp.Credentials{"instance_url": f.server.URL, "mcp_access_token": "other-token"}))
 	assert.Same(t, hosted, p.hosted, "the same instance keeps its session")
-	_, known = hosted.cachedTools()
+	_, known = hosted.Cached()
 	assert.False(t, known, "a new login may carry different consent")
 }
 
@@ -419,7 +419,7 @@ func TestClose_IsIdempotentAndEndsSession(t *testing.T) {
 	hosted := p.hosted
 	require.NoError(t, p.Close())
 	require.NoError(t, p.Close())
-	assert.Error(t, hosted.lifetime.Err())
+	assert.True(t, hosted.Ended())
 	assert.Equal(t, cloneTools(nativeTools), p.Tools(), "a closed adapter shows the native catalog like an unconfigured one")
 	result, err := p.Execute(context.Background(), "panther_list_alerts", nil)
 	require.NoError(t, err)
@@ -448,7 +448,7 @@ func TestClose_WaitsForBackgroundFetch(t *testing.T) {
 	p := New().(*panther)
 	p.newRemote = func(string) mcp.Integration { return lister }
 	require.NoError(t, p.Configure(context.Background(), mcp.Credentials{"instance_url": "https://acme.runpanther.net", "mcp_access_token": "t"}))
-	require.NotNil(t, p.hosted.startFetch())
+	require.NotNil(t, p.hosted.StartFetch())
 	<-lister.started
 
 	closed := make(chan error, 1)
@@ -619,14 +619,14 @@ func TestHostedSession_MarkedMissingListReindexesWhenStored(t *testing.T) {
 	SetToolsChangedHook(p, func() { reindexed <- struct{}{} })
 	hosted := p.hosted
 
-	assert.Empty(t, hosted.toolsOrMarkMissing(), "nothing is known yet")
-	require.NoError(t, hosted.awaitTools(context.Background()))
+	assert.Empty(t, hosted.ToolsOrMarkMissing(), "nothing is known yet")
+	require.NoError(t, hosted.Await(context.Background()))
 	select {
 	case <-reindexed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("a list stored after Tools returned without it must ask search to reindex")
 	}
-	assert.Len(t, hosted.toolsOrMarkMissing(), 4)
+	assert.Len(t, hosted.ToolsOrMarkMissing(), 4)
 	select {
 	case <-reindexed:
 		t.Fatal("a known list is not marked missing")

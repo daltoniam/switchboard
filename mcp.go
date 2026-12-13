@@ -234,6 +234,39 @@ type Config struct {
 	// ProjectCatalog configures Project Catalog tools and resources on the
 	// main /mcp endpoint. Omitted or empty defaults to enabled with writes on.
 	ProjectCatalog ProjectCatalogConfig `json:"project_catalog,omitempty"`
+
+	// Diagrams controls the display_mermaid history: how long rendered
+	// diagrams are kept and which app opens them.
+	Diagrams DiagramsConfig `json:"diagrams,omitzero"`
+}
+
+// DefaultDiagramRetentionDays is how long rendered diagrams are kept when the
+// user has not chosen a retention period.
+const DefaultDiagramRetentionDays = 30
+
+// DiagramsConfig controls rendered diagram history and viewing.
+type DiagramsConfig struct {
+	// KeepForever disables automatic deletion of old diagrams.
+	KeepForever bool `json:"keep_forever,omitempty"`
+	// RetentionDays is how many days diagrams are kept. Zero or negative
+	// means DefaultDiagramRetentionDays. Ignored when KeepForever is set.
+	RetentionDays int `json:"retention_days,omitempty"`
+	// OpenCommand overrides the system default app for PNG files, e.g.
+	// "eog" or "open -a Preview". The file path is appended, or replaces a
+	// {file} placeholder. Empty uses the system default.
+	OpenCommand string `json:"open_command,omitempty"`
+}
+
+// EffectiveRetentionDays returns the retention period in days, or zero when
+// diagrams are kept forever.
+func (c DiagramsConfig) EffectiveRetentionDays() int {
+	if c.KeepForever {
+		return 0
+	}
+	if c.RetentionDays <= 0 {
+		return DefaultDiagramRetentionDays
+	}
+	return c.RetentionDays
 }
 
 // ProjectCatalogConfig controls catalog tools/resources on the main MCP server.
@@ -672,6 +705,9 @@ type BrowserPage interface {
 	Content(ctx context.Context) (string, error)
 	WaitForSelector(ctx context.Context, selector string) error
 	Screenshot(ctx context.Context) ([]byte, error)
+	// ScreenshotElement captures a PNG of the first element matching selector,
+	// including any part of it that lies outside the viewport.
+	ScreenshotElement(ctx context.Context, selector string) ([]byte, error)
 	Evaluate(ctx context.Context, expression string, args ...any) (any, error)
 	Close() error
 }

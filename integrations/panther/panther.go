@@ -24,7 +24,6 @@ import (
 	"io"
 	"log"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,8 +36,6 @@ import (
 const (
 	integrationName = "panther"
 
-	toolFetchTimeout = 30 * time.Second
-	toolRetryAfter   = time.Minute
 	// hostedEntryTool gets the "Start here" hint in sign-in mode when
 	// Panther's server offers it.
 	hostedEntryTool = mcp.ToolName("panther_list_alerts")
@@ -70,7 +67,7 @@ type panther struct {
 	mu sync.RWMutex
 	// native is set in API token mode; hosted is nil then.
 	native *client
-	hosted *hostedSession
+	hosted *remotemcp.ToolSession
 	// creds are the sign-in credentials the hosted session was built from.
 	creds   mcp.Credentials
 	renewal remotemcp.TokenRenewal
@@ -142,7 +139,7 @@ func (p *panther) Configure(ctx context.Context, creds mcp.Credentials) error {
 		p.native = native
 		p.mu.Unlock()
 		// Ending the old session is best effort; it is abandoned either way.
-		_ = retired.end()
+		_ = retired.End()
 		return nil
 	}
 	token := strings.TrimSpace(creds[remotemcp.CredKeyAccessToken])
@@ -156,32 +153,32 @@ func (p *panther) Configure(ctx context.Context, creds mcp.Credentials) error {
 		p.native = nil
 	}
 	p.mu.Unlock()
-	return errors.Join(err, retired.end())
+	return errors.Join(err, retired.End())
 }
 
 // configureHostedLocked points the hosted session at origin with token and
 // returns any session it replaced, for the caller to end after unlocking.
-func (p *panther) configureHostedLocked(ctx context.Context, creds mcp.Credentials, token, origin string) (*hostedSession, error) {
+func (p *panther) configureHostedLocked(ctx context.Context, creds mcp.Credentials, token, origin string) (*remotemcp.ToolSession, error) {
 	p.configGen++
 	credentials := mcp.Credentials{"access_token": token}
-	if p.hosted != nil && p.hosted.origin == origin {
-		if err := p.hosted.remote.Configure(ctx, credentials); err != nil {
+	if p.hosted != nil && p.hosted.Origin() == origin {
+		if err := p.hosted.Remote().Configure(ctx, credentials); err != nil {
 			return nil, err
 		}
 		if p.creds[remotemcp.CredKeyAccessToken] != token {
 			// A new login may carry different consent, so the tool list is
 			// read again.
-			p.hosted.resetTools()
+			p.hosted.ResetTools()
 		}
 		p.creds = maps.Clone(creds)
 		return nil, nil
 	}
 	remote := p.buildRemote(origin)
 	if err := remote.Configure(ctx, credentials); err != nil {
-		return nil, fmt.Errorf("panther: configure Remote MCP: %w", errors.Join(err, closeRemote(remote)))
+		return nil, fmt.Errorf("panther: configure Remote MCP: %w", errors.Join(err, remotemcp.CloseIntegration(remote)))
 	}
 	previous := p.hosted
-	p.hosted = newHostedSession(remote, origin, p.notifyToolsChanged)
+	p.hosted = remotemcp.NewToolSession(remote, origin, p.notifyToolsChanged)
 	p.creds = maps.Clone(creds)
 	return previous, nil
 }
@@ -203,7 +200,7 @@ func (p *panther) renewIfDue(ctx context.Context) error {
 	if hosted == nil {
 		return nil
 	}
-	target := remotemcp.RenewalTarget{Integration: integrationName, ServerURL: hosted.origin, Resource: hosted.origin + mcpPath}
+	target := remotemcp.RenewalTarget{Integration: integrationName, ServerURL: hosted.Origin(), Resource: hosted.Origin() + mcpPath}
 	fresh, renewed, err := p.renewal.Fresh(ctx, target, creds)
 	if err != nil {
 		if remotemcp.TokenExpired(creds, time.Now()) {
@@ -224,12 +221,12 @@ func (p *panther) renewIfDue(ctx context.Context) error {
 		p.mu.Unlock()
 		return nil
 	}
-	retired, err := p.configureHostedLocked(ctx, fresh, token, hosted.origin)
+	retired, err := p.configureHostedLocked(ctx, fresh, token, hosted.Origin())
 	p.mu.Unlock()
-	return errors.Join(err, retired.end())
+	return errors.Join(err, retired.End())
 }
 
-func (p *panther) active() (*client, *hostedSession) {
+func (p *panther) active() (*client, *remotemcp.ToolSession) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.native, p.hosted
@@ -244,10 +241,10 @@ func (p *panther) Healthy(ctx context.Context) bool {
 		return false
 	}
 	_, hosted = p.active()
-	if hosted == nil || !hosted.remote.Healthy(ctx) {
+	if hosted == nil || !hosted.Remote().Healthy(ctx) {
 		return false
 	}
-	_ = hosted.awaitTools(ctx)
+	_ = hosted.Await(ctx)
 	return true
 }
 
@@ -260,7 +257,7 @@ func (p *panther) Tools() []mcp.ToolDefinition {
 	if native != nil || hosted == nil {
 		return cloneTools(nativeTools)
 	}
-	tools, known := hosted.cachedTools()
+	tools, known := hosted.Cached()
 	if !known {
 		ctx, cancel := context.WithTimeout(context.Background(), firstListWait)
 		defer cancel()
@@ -272,8 +269,8 @@ func (p *panther) Tools() []mcp.ToolDefinition {
 		if _, hosted = p.active(); hosted == nil {
 			return cloneTools(nativeTools)
 		}
-		_ = hosted.awaitTools(ctx)
-		tools = hosted.toolsOrMarkMissing()
+		_ = hosted.Await(ctx)
+		tools = hosted.ToolsOrMarkMissing()
 	}
 	return decorateHosted(tools)
 }
@@ -307,7 +304,7 @@ func (p *panther) Execute(ctx context.Context, toolName mcp.ToolName, args map[s
 	if hosted == nil {
 		return mcp.ErrResult(mcp.ErrNotConfigured)
 	}
-	return hosted.execute(ctx, toolName, args)
+	return executeHosted(ctx, hosted, toolName, args)
 }
 
 // CompactSpec serves the REST and GraphQL specs in API token mode only.
@@ -336,12 +333,12 @@ func (p *panther) Close() error {
 	retired := p.detachHostedLocked()
 	p.native = nil
 	p.mu.Unlock()
-	return retired.end()
+	return retired.End()
 }
 
 // detachHostedLocked unhooks the hosted session so it can be ended after
 // the lock is released; callers hold p.mu.
-func (p *panther) detachHostedLocked() *hostedSession {
+func (p *panther) detachHostedLocked() *remotemcp.ToolSession {
 	p.configGen++
 	retired := p.hosted
 	p.hosted = nil
@@ -349,180 +346,15 @@ func (p *panther) detachHostedLocked() *hostedSession {
 	return retired
 }
 
-// hostedSession is one Remote MCP connection and the tool list it offers.
-type hostedSession struct {
-	remote mcp.Integration
-	origin string
-
-	lifetime context.Context
-	stop     context.CancelFunc
-	fetches  sync.WaitGroup
-
-	mu       sync.Mutex
-	tools    []mcp.ToolDefinition
-	known    bool
-	fetching bool
-	// fetchDone is closed when the running background fetch ends.
-	fetchDone     chan struct{}
-	fetchFailedAt time.Time
-	fetchErr      error
-	// toolsGen changes when the list is reset, so a fetch that started for
-	// an older login does not store its result.
-	toolsGen uint64
-	// servedWithout records that Tools returned before the list was known;
-	// the next stored list then calls onListed.
-	servedWithout bool
-	onListed      func()
-}
-
-func newHostedSession(remote mcp.Integration, origin string, onListed func()) *hostedSession {
-	// #nosec G118 -- stop is called by end when the session is replaced or
-	// the adapter closes.
-	lifetime, stop := context.WithCancel(context.Background())
-	return &hostedSession{remote: remote, origin: origin, lifetime: lifetime, stop: stop, onListed: onListed}
-}
-
-// toolsOrMarkMissing returns the known list, or records under the same lock
-// that Tools is returning without it, so a list stored at any later moment
-// still asks search to reindex.
-func (h *hostedSession) toolsOrMarkMissing() []mcp.ToolDefinition {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.known {
-		h.servedWithout = true
-	}
-	return h.tools
-}
-
-func (h *hostedSession) cachedTools() ([]mcp.ToolDefinition, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.tools, h.known
-}
-
-func (h *hostedSession) resetTools() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.tools, h.known, h.fetching, h.fetchFailedAt, h.fetchErr = nil, false, false, time.Time{}, nil
-	h.toolsGen++
-}
-
-// startFetch starts a background tool list fetch unless one is running, the
-// list is known, the session ended, or a fetch failed within toolRetryAfter.
-// It returns a channel closed when the running fetch ends, or nil when
-// there is nothing to wait for.
-func (h *hostedSession) startFetch() <-chan struct{} {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.fetching {
-		return h.fetchDone
-	}
-	if h.known || h.lifetime.Err() != nil || (!h.fetchFailedAt.IsZero() && time.Since(h.fetchFailedAt) < toolRetryAfter) {
-		return nil
-	}
-	h.fetching = true
-	done := make(chan struct{})
-	h.fetchDone = done
-	h.fetches.Add(1)
-	go func() {
-		defer h.fetches.Done()
-		defer close(done)
-		ctx, cancel := context.WithTimeout(h.lifetime, toolFetchTimeout)
-		defer cancel()
-		_ = h.fetchTools(ctx)
-	}()
-	return done
-}
-
-// fetchTools reads the server's tool list and stores it unless the list
-// was reset meanwhile.
-func (h *hostedSession) fetchTools(ctx context.Context) error {
-	lister, ok := h.remote.(remotemcp.ToolLister)
-	if !ok {
-		return fmt.Errorf("panther: Remote MCP client cannot list tools")
-	}
-	h.mu.Lock()
-	generation := h.toolsGen
-	h.mu.Unlock()
-	listed, err := lister.ListTools(ctx)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.toolsGen != generation {
-		return err
-	}
-	h.fetching = false
-	if err != nil {
-		h.fetchFailedAt, h.fetchErr = time.Now(), err
-		return err
-	}
-	h.tools, h.known, h.fetchErr = slices.Clone(listed), true, nil
-	if h.servedWithout && h.onListed != nil {
-		h.servedWithout = false
-		// Asynchronous, because reindexing calls Tools.
-		go h.onListed()
-	}
-	return nil
-}
-
-// awaitTools waits, at most until ctx ends, for the shared background fetch
-// when the list is not known yet, so concurrent callers make one ListTools
-// call and a recent failure is not retried before toolRetryAfter. It
-// returns why the list is still unknown.
-func (h *hostedSession) awaitTools(ctx context.Context) error {
-	if _, known := h.cachedTools(); known {
-		return nil
-	}
-	if done := h.startFetch(); done != nil {
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	switch {
-	case h.known:
-		return nil
-	case h.fetchErr != nil:
-		return h.fetchErr
-	default:
-		return fmt.Errorf("the tool list is not available yet")
-	}
-}
-
-// execute forwards a call only for a tool Panther's server listed, so a
-// name the consent screen did not grant fails here with a clear error.
-func (h *hostedSession) execute(ctx context.Context, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error) {
-	if err := h.awaitTools(ctx); err != nil {
+// executeHosted forwards a call only for a tool Panther's server listed, so
+// a name the consent screen did not grant fails here with a clear error.
+func executeHosted(ctx context.Context, hosted *remotemcp.ToolSession, toolName mcp.ToolName, args map[string]any) (*mcp.ToolResult, error) {
+	if err := hosted.Await(ctx); err != nil {
 		return mcp.ErrResult(fmt.Errorf("panther: list Remote MCP tools: %w", err))
 	}
-	tools, _ := h.cachedTools()
-	if !slices.ContainsFunc(tools, func(t mcp.ToolDefinition) bool { return t.Name == toolName }) {
+	if !hosted.Lists(toolName) {
 		return mcp.ErrResult(fmt.Errorf("unknown tool: %s (signed in to Panther Remote MCP, which offers only the tools your consent granted; search again or sign in again to grant more)", toolName))
 	}
 	// remotemcp strips its own "panther_" prefix to recover the upstream name.
-	return h.remote.Execute(ctx, toolName, args)
-}
-
-// end cancels the session's tool fetches, waits for them, and closes it.
-// It is nil-safe so callers can end whatever session they detached.
-func (h *hostedSession) end() error {
-	if h == nil {
-		return nil
-	}
-	// Stopping under h.mu orders it with startFetch's check, so no fetch
-	// is added after Wait starts.
-	h.mu.Lock()
-	h.stop()
-	h.mu.Unlock()
-	h.fetches.Wait()
-	return closeRemote(h.remote)
-}
-
-func closeRemote(remote mcp.Integration) error {
-	if closer, ok := remote.(io.Closer); ok {
-		return closer.Close()
-	}
-	return nil
+	return hosted.Remote().Execute(ctx, toolName, args)
 }

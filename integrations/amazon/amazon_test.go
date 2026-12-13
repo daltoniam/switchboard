@@ -374,6 +374,9 @@ func (m *mockBrowserPage) InnerHTML(_ context.Context, _ string) (string, error)
 }
 func (m *mockBrowserPage) WaitForSelector(_ context.Context, _ string) error { return nil }
 func (m *mockBrowserPage) Screenshot(_ context.Context) ([]byte, error)      { return nil, nil }
+func (m *mockBrowserPage) ScreenshotElement(_ context.Context, _ string) ([]byte, error) {
+	return nil, nil
+}
 func (m *mockBrowserPage) Evaluate(_ context.Context, _ string, _ ...any) (any, error) {
 	return nil, nil
 }

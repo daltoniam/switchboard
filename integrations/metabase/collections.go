@@ -8,7 +8,7 @@ import (
 	mcp "github.com/daltoniam/switchboard"
 )
 
-func listCollections(ctx context.Context, m *metabase, _ map[string]any) (*mcp.ToolResult, error) {
+func listCollections(ctx context.Context, m *client, _ map[string]any) (*mcp.ToolResult, error) {
 	data, err := m.get(ctx, "/api/collection")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -16,7 +16,7 @@ func listCollections(ctx context.Context, m *metabase, _ map[string]any) (*mcp.T
 	return mcp.RawResult(data)
 }
 
-func getCollection(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func getCollection(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	id, err := mcp.ArgStr(args, "collection_id")
 	if err != nil {
 		return mcp.ErrResult(err)
@@ -31,7 +31,7 @@ func getCollection(ctx context.Context, m *metabase, args map[string]any) (*mcp.
 	return mcp.RawResult(data)
 }
 
-func createCollection(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func createCollection(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	name := r.Str("name")
 	description := r.Str("description")
@@ -58,7 +58,7 @@ func createCollection(ctx context.Context, m *metabase, args map[string]any) (*m
 	return mcp.RawResult(data)
 }
 
-func updateCollection(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func updateCollection(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	id := r.Str("collection_id")
 	name := r.Str("name")
@@ -93,7 +93,7 @@ func updateCollection(ctx context.Context, m *metabase, args map[string]any) (*m
 	return mcp.RawResult(data)
 }
 
-func search(ctx context.Context, m *metabase, args map[string]any) (*mcp.ToolResult, error) {
+func search(ctx context.Context, m *client, args map[string]any) (*mcp.ToolResult, error) {
 	r := mcp.NewArgs(args)
 	query := r.Str("query")
 	models := r.Str("models")

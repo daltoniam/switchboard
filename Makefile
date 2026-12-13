@@ -7,6 +7,7 @@ TYPESCRIPT_VERSION := 7.0.2
 PLAYWRIGHT_VERSION := 1.64.0
 TSC_FLAGS ?= --version
 UNOCSS_VERSION := 66.10.5
+ICONIFY_UTILS_VERSION := 3.1.7
 LUCIDE_VERSION := 1.2.142
 SIMPLE_ICONS_VERSION := 1.2.100
 INSTALL_DIR := $(HOME)/.local/bin
@@ -49,6 +50,7 @@ styles: check-npm ## Generate web CSS with pinned npx tools
 		--package=@unocss/cli@$(UNOCSS_VERSION) \
 		--package=@unocss/preset-wind3@$(UNOCSS_VERSION) \
 		--package=@unocss/preset-icons@$(UNOCSS_VERSION) \
+		--package=@iconify/utils@$(ICONIFY_UTILS_VERSION) \
 		--package=@iconify-json/lucide@$(LUCIDE_VERSION) \
 		--package=@iconify-json/simple-icons@$(SIMPLE_ICONS_VERSION) \
 		unocss 'web/templates/**/*.templ' 'web/templates/layouts/themes.json' 'web/static/*.mjs' \

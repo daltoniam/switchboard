@@ -6,6 +6,8 @@
 mcp.go                       Domain types + port interfaces (the hexagonal core)
 compact.go                   Field compaction engine — CompactAny/CompactJSON, ColumnarizeAny/ColumnarizeJSON, ParseCompactSpecs
 cmd/server/main.go           Composition root — wires adapters into Services, starts server + daemon subcommand
+diagram/                     display_mermaid domain: validate + render Mermaid in headless Chromium (bundled mermaid.js),
+                             PNG history store with retention, host light/dark detection, default-app opener
 awmgrpc/                     Native AWM gRPC (loopback h2c + optional UDS, health, typed services)
 rust/switchboard-awm/        Consumable tonic client crate for switchboard.awm.v1
 server/server.go             MCP server — exposes search/execute tools, routes to integrations, applies field compaction
@@ -76,8 +78,11 @@ integrations/
     figma.go                 Official hosted Figma MCP proxy filtered to FigJam planning tools
     figma_test.go            FigJam tool filtering, skill injection, and routing tests
   metabase/
-    metabase.go              Metabase integration adapter (core, dispatch, HTTP helpers)
-    tools.go                 Metabase tool definitions (~22 tools)
+    metabase.go              Metabase adapter: Sign in with Metabase (built-in MCP server over OAuth, tools from the server) or API key mode
+    client.go                API key mode REST client and dispatch
+    instance.go              Metabase URL normalization and sign-in target
+    probe.go                 MCP endpoint probe mapping disabled servers and non-Metabase answers to clear errors
+    tools.go                 API key mode tool definitions (23 tools)
     databases.go             Database, table, field metadata handlers
     queries.go               Native SQL query execution, card CRUD handlers
     dashboards.go            Dashboard CRUD, add-card-to-dashboard handlers

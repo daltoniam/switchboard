@@ -95,7 +95,7 @@ func TestListDatabases_UnwrapsDataEnvelope(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	m := &metabase{apiKey: "test", baseURL: ts.URL, client: ts.Client()}
+	m := &client{apiKey: "test", baseURL: ts.URL, client: ts.Client()}
 	result, err := listDatabases(context.Background(), m, nil)
 	require.NoError(t, err)
 	assert.False(t, result.IsError)

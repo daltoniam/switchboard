@@ -18,6 +18,12 @@
   - `POST /integrations/{name}` — Save integration credentials
   - `POST /integrations/{name}/identities` — Add or update a named identity (secret fields stay write-only)
   - `POST /integrations/{name}/identities/{identity}/delete` — Remove a named identity
+  - `GET /diagrams` — Rendered Mermaid diagram history plus retention and viewer settings; see [diagrams.md](diagrams.md)
+  - `POST /diagrams/settings` — Save retention (days or forever) and the PNG viewer command (same-origin; changing the command also requires a browser on this computer)
+  - `GET /diagrams/{id}` — One diagram: image, metadata, Mermaid source
+  - `GET /diagrams/{id}/image.png` — The stored PNG (the `url` output of `display_mermaid`)
+  - `POST /diagrams/{id}/open` — Open the PNG in the configured viewer (same-origin, this computer only)
+  - `POST /diagrams/{id}/delete` — Delete one diagram (same-origin)
 - Native WASM OAuth: `POST /api/integrations/{name}/oauth/start` and `GET /api/integrations/{name}/oauth/callback`; see [plugin-oauth.md](plugin-oauth.md) for public-client PKCE setup and native refresh.
 - **OAuth/Setup pages** (guided credential flows):
   - `GET /integrations/github/setup` — GitHub Device Flow OAuth
@@ -28,6 +34,7 @@
   - `GET /integrations/higgsfield/setup`: Higgsfield hosted MCP OAuth (PKCE, scopes `openid email offline_access`). Uses `/api/remote/higgsfield/oauth/start` and `/api/remote/higgsfield/oauth/callback`; successful sign-in enables `higgsfield`.
   - `GET /integrations/ashby/setup`: Ashby hosted MCP OAuth (PKCE, scopes `openid mcp offline_access`, `prompt=consent`, resource `/mcp/v1`). Uses `/api/remote/ashby/oauth/start` and `/api/remote/ashby/oauth/callback`; successful sign-in enables `ashby` and clears a saved `api_key`. The same page has an API key card that posts to `POST /integrations/ashby/api-key`, which saves `api_key` (blank keeps the saved key), clears the sign-in tokens, runs the health check, and records it for the badge.
   - `GET /integrations/panther/setup`: Panther setup with a shared instance URL and two options. `POST /integrations/panther/instance` saves the normalized `instance_url` and clears both modes' credentials when it changes. `POST /api/remote/panther/oauth/start` (same-origin only) starts Remote MCP OAuth against `https://api.<instance>` from the saved instance (advertised scopes, resource `/mcp`) and completes at `/api/remote/panther/oauth/callback`, which enables `panther` and clears `api_token`. `POST /integrations/panther/api-token` saves `api_token` together with the instance field (blank keeps the saved token unless the instance changed), clears the sign-in tokens, runs the health check, and records it for the badge.
+  - `GET /integrations/metabase/setup`: Metabase setup with a shared Metabase URL (`url`) and two options. `POST /integrations/metabase/instance` saves the normalized URL (HTTP allowed for API key mode) and clears both modes' credentials when it changes. `POST /api/remote/metabase/oauth/start` (same-origin only) probes `<url>/api/metabase-mcp` without a token, so a turned-off MCP server, turned-off AI features, or a response that is not Metabase's OAuth challenge shows a clear error, then starts OAuth (advertised coarse scopes, resource `/api/metabase-mcp`) and completes at `/api/remote/metabase/oauth/callback`, which enables `metabase` and clears `api_key`. `POST /integrations/metabase/api-key` saves `api_key` with the URL (blank keeps the saved key unless the URL changed), clears the sign-in tokens, runs the health check, and records it. A failed sign-in health check shows its explanation under the badge.
   - `GET /integrations/sentry/setup` — Sentry Device Flow OAuth
   - `GET /integrations/google/setup` — Unified Google Workspace setup (one OAuth client, one sign-in, fans tokens out to all selected Google services). See [google-setup.md](google-setup.md). The 11 per-service pages (`/integrations/gmail/setup`, `/integrations/gcal/setup`, etc.) remain but link back to this unified page.
   - `GET /integrations/slack/setup` — Slack credentials (browser auto-extract, manual browser snippet, user OAuth token, direct entry)

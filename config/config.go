@@ -114,8 +114,9 @@ var envMapping = map[string]map[string]string{
 		"mcp_token": "LIKEC4_EXCALIDRAW_MCP_TOKEN",
 	},
 	"metabase": {
-		"api_key": "METABASE_API_KEY",
-		"url":     "METABASE_URL",
+		"api_key":          "METABASE_API_KEY",
+		"url":              "METABASE_URL",
+		"mcp_access_token": "METABASE_MCP_ACCESS_TOKEN",
 	},
 	"paperless": {
 		"token": "PAPERLESS_TOKEN",
@@ -595,7 +596,7 @@ func defaultConfig() *mcp.Config {
 			},
 			"metabase": {
 				Enabled:     false,
-				Credentials: mcp.Credentials{"api_key": "", "url": ""},
+				Credentials: mcp.Credentials{"api_key": "", "url": "", "mcp_access_token": "", mcp.CredKeyTokenSource: ""},
 			},
 			"paperless": {
 				Enabled:     false,
@@ -958,6 +959,7 @@ func mergeWithDefaults(file *mcp.Config) *mcp.Config {
 	cfg.ShowDollarEstimate = file.ShowDollarEstimate
 	cfg.DollarsPerMTokInput = file.DollarsPerMTokInput
 	cfg.ProjectCatalog = file.ProjectCatalog
+	cfg.Diagrams = file.Diagrams
 	if file.Integrations == nil {
 		return cfg
 	}

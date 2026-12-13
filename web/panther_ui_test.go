@@ -263,16 +263,30 @@ func uiPantherRecheck(t *testing.T, page playwright.Page, app *uiApp, want strin
 
 func uiPantherSaved(t *testing.T, app *uiApp) *mcp.IntegrationConfig {
 	t.Helper()
+	return uiIntegrationSaved(t, app, "panther")
+}
+
+func uiPantherWrite(t *testing.T, app *uiApp, ic *mcp.IntegrationConfig) {
+	t.Helper()
+	uiIntegrationWrite(t, app, "panther", ic)
+}
+
+// uiIntegrationSaved reads one integration's saved configuration from the
+// sandboxed config file.
+func uiIntegrationSaved(t *testing.T, app *uiApp, name string) *mcp.IntegrationConfig {
+	t.Helper()
 	data, err := os.ReadFile(uiAshbyConfigPath(app))
 	require.NoError(t, err)
 	var saved mcp.Config
 	require.NoError(t, json.Unmarshal(data, &saved))
-	ic, ok := saved.Integrations["panther"]
-	require.True(t, ok, "fresh installs include a panther entry")
+	ic, ok := saved.Integrations[name]
+	require.True(t, ok, "fresh installs include a %s entry", name)
 	return ic
 }
 
-func uiPantherWrite(t *testing.T, app *uiApp, ic *mcp.IntegrationConfig) {
+// uiIntegrationWrite replaces one integration's saved configuration while
+// the server is stopped.
+func uiIntegrationWrite(t *testing.T, app *uiApp, name string, ic *mcp.IntegrationConfig) {
 	t.Helper()
 	data, err := os.ReadFile(uiAshbyConfigPath(app))
 	require.NoError(t, err)
@@ -280,7 +294,7 @@ func uiPantherWrite(t *testing.T, app *uiApp, ic *mcp.IntegrationConfig) {
 	require.NoError(t, json.Unmarshal(data, &raw))
 	integrations, ok := raw["integrations"].(map[string]any)
 	require.True(t, ok)
-	integrations["panther"] = ic
+	integrations[name] = ic
 	data, err = json.MarshalIndent(raw, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(uiAshbyConfigPath(app), data, 0600))
