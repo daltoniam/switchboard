@@ -169,6 +169,8 @@ func TestUIDiagrams(t *testing.T) {
 	require.NoError(t, page.SetViewportSize(390, 844))
 	uiCapture(t, page, "diagrams-mobile")
 	require.NoError(t, page.SetViewportSize(1280, 900))
+	_, err = page.WaitForFunction(`() => [...document.images].every((img) => img.complete && img.naturalWidth > 0)`, nil)
+	require.NoError(t, err, "history thumbnails must finish loading before the server restarts")
 
 	app.restart()
 	uiNavigate(t, page, app.URL+"/diagrams")
