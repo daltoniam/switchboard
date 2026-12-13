@@ -169,8 +169,7 @@ func TestUIDiagrams(t *testing.T) {
 	require.NoError(t, page.SetViewportSize(390, 844))
 	uiCapture(t, page, "diagrams-mobile")
 	require.NoError(t, page.SetViewportSize(1280, 900))
-	_, err = page.WaitForFunction(`() => [...document.images].every((img) => img.complete && img.naturalWidth > 0)`, nil)
-	require.NoError(t, err, "history thumbnails must finish loading before the server restarts")
+	uiDiagramImagesLoaded(t, page)
 
 	app.restart()
 	uiNavigate(t, page, app.URL+"/diagrams")
@@ -190,4 +189,14 @@ func TestUIDiagrams(t *testing.T) {
 	forever, err := page.Locator(`input[name="retention"][value="forever"]`).IsChecked()
 	require.NoError(t, err)
 	require.True(t, forever)
+	uiDiagramImagesLoaded(t, page)
+}
+
+// uiDiagramImagesLoaded waits for lazy history thumbnails before the server
+// stops; the restarted server's cleanup runs before the browser closes, so
+// a thumbnail still loading would be refused and fail the test.
+func uiDiagramImagesLoaded(t *testing.T, page playwright.Page) {
+	t.Helper()
+	_, err := page.WaitForFunction(`() => [...document.images].every((img) => img.complete && img.naturalWidth > 0)`, nil)
+	require.NoError(t, err, "diagram thumbnails must finish loading before the server stops")
 }
