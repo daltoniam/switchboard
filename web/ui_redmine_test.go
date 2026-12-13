@@ -88,6 +88,13 @@ func TestUIRedmine(t *testing.T) {
 		}
 	}))
 	t.Cleanup(provider.Close)
+	var insecureCalls atomic.Int32
+	insecureProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		insecureCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"issues":[%s],"total_count":1,"offset":0,"limit":%s}`, uiRedmineIssue, request.URL.Query().Get("limit"))
+	}))
+	t.Cleanup(insecureProvider.Close)
 	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: provider.Certificate().Raw})
 	credentials := map[string]string{"base_url": provider.URL + "/redmine", "api_key": "ui-redmine-key", "project_id": "7", "ca_cert": strings.ReplaceAll(string(certificate), "\n", `\n`)}
 	page := uiPage(t)
@@ -134,10 +141,11 @@ func TestUIRedmine(t *testing.T) {
 	uiText(t, page.Locator(".badge").First(), "Not Verified")
 	require.Positive(t, unauthorized.Load())
 	require.NoError(t, form.Locator("#cred_api_key").Fill(credentials["api_key"]))
-	for _, invalid := range []struct{ key, value string }{{"project_id", "project-slug"}, {"base_url", "http://127.0.0.1/redmine"}, {"ca_cert", ""}, {"ca_cert", "invalid PEM"}, {"api_key", ""}} {
+	for _, invalid := range []struct{ key, value string }{{"project_id", "project-slug"}, {"base_url", insecureProvider.URL + "/redmine"}, {"ca_cert", ""}, {"ca_cert", "invalid PEM"}, {"api_key", ""}} {
 		before := calls.Load()
 		require.NoError(t, form.Locator("#cred_"+invalid.key).Fill(invalid.value))
 		uiSave(t, page)
+		require.Zero(t, insecureCalls.Load(), "invalid credentials must not reach the plain-HTTP provider")
 		uiText(t, page.Locator(".badge").First(), "Not Verified")
 		require.Equal(t, before, calls.Load())
 		require.NoError(t, form.Locator("#cred_"+invalid.key).Fill(credentials[invalid.key]))

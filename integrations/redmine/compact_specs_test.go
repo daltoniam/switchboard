@@ -21,26 +21,27 @@ func TestFieldCompactionSpecs_NoOrphanSpecs(t *testing.T) {
 
 func TestFieldCompactionSpecs_Shape(t *testing.T) {
 	adapter := New().(*redmine)
+	var issue upstreamIssue
+	require.NoError(t, json.Unmarshal([]byte(fixtureIssue), &issue))
+	adapter.projectID = 7
+	summary, err := adapter.summarize(issue)
+	require.NoError(t, err)
+	next := int64(1)
 	for _, test := range []struct {
-		name  mcp.ToolName
-		input string
+		name  string
+		tool  mcp.ToolName
+		input any
 	}{
-		{"redmine_list_issues", `{"issues":[` + fixtureIssue + `],"total_count":2,"offset":0,"limit":1,"next_offset":1}`},
-		{"redmine_get_issue", fixtureIssue},
+		{"list_continuation", "redmine_list_issues", issuePage{Issues: []issueSummary{summary}, TotalCount: 2, Limit: 1, NextOffset: &next}},
+		{"list_truncated", "redmine_list_issues", issuePage{Issues: []issueSummary{summary}, TotalCount: 10050, Offset: 10000, Limit: 1, Truncated: true}},
+		{"list_complete", "redmine_list_issues", issuePage{Issues: []issueSummary{summary}, TotalCount: 1, Limit: 1}},
+		{"get_issue", "redmine_get_issue", json.RawMessage(fixtureIssue)},
 	} {
-		t.Run(string(test.name), func(t *testing.T) {
-			fields, ok := adapter.CompactSpec(test.name)
+		t.Run(test.name, func(t *testing.T) {
+			fields, ok := adapter.CompactSpec(test.tool)
 			require.True(t, ok)
-			input := []byte(test.input)
-			if test.name == "redmine_list_issues" {
-				var item upstreamIssue
-				require.NoError(t, json.Unmarshal([]byte(fixtureIssue), &item))
-				adapter.projectID = 7
-				summary, err := adapter.summarize(item)
-				require.NoError(t, err)
-				input, err = json.Marshal(issuePage{Issues: []issueSummary{summary}, TotalCount: 10050, Offset: 10000, Limit: 1, Truncated: true})
-				require.NoError(t, err)
-			}
+			input, err := json.Marshal(test.input)
+			require.NoError(t, err)
 			data, err := mcp.CompactJSON(input, fields)
 			require.NoError(t, err)
 			require.NotContains(t, string(data), "SECRET_SENTINEL")
@@ -48,9 +49,17 @@ func TestFieldCompactionSpecs_Shape(t *testing.T) {
 			require.Contains(t, string(data), `"is_closed":false`)
 			var projected map[string]any
 			require.NoError(t, json.Unmarshal(data, &projected))
-			if test.name == "redmine_list_issues" {
-				require.Equal(t, true, projected["truncated"])
-				require.Nil(t, projected["next_offset"])
+			if page, ok := test.input.(issuePage); ok {
+				require.Equal(t, float64(page.TotalCount), projected["total_count"])
+				require.Equal(t, float64(page.Offset), projected["offset"])
+				require.Equal(t, float64(page.Limit), projected["limit"])
+				require.Equal(t, page.Truncated, projected["truncated"])
+				if page.NextOffset == nil {
+					require.Nil(t, projected["next_offset"])
+				} else {
+					require.Contains(t, projected, "next_offset")
+					require.Equal(t, float64(*page.NextOffset), projected["next_offset"])
+				}
 				item := projected["issues"].([]any)[0].(map[string]any)
 				require.Equal(t, float64(42), item["id"])
 				require.Equal(t, map[string]any{"id": float64(7), "name": "Release"}, item["project"])
