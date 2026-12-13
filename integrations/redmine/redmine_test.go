@@ -201,7 +201,7 @@ func TestInvalidResponses(t *testing.T) {
 	}{
 		{"cross_project_get", `{"issue":` + strings.Replace(fixtureIssue, `"id":7`, `"id":8`, 1) + `}`, "redmine_get_issue"},
 		{"wrong_id", `{"issue":` + strings.Replace(fixtureIssue, `"id":42`, `"id":43`, 1) + `}`, "redmine_get_issue"},
-		{"missing_project", `{"issue":{"id":42}}`, "redmine_get_issue"},
+		{"missing_project", `{"issue":` + strings.Replace(fixtureIssue, `"project":{"id":7,"name":"Release"},`, "", 1) + `}`, "redmine_get_issue"},
 		{"cross_project_list", `{"issues":[` + strings.Replace(fixtureIssue, `"id":7`, `"id":8`, 1) + `],"total_count":1,"offset":0,"limit":20}`, "redmine_list_issues"},
 		{"missing_paging", `{"issues":[]}`, "redmine_list_issues"},
 		{"null_list", `{"issues":null,"total_count":0,"offset":0,"limit":20}`, "redmine_list_issues"},

@@ -57,11 +57,16 @@ func TestUIRedmine(t *testing.T) {
 	app := newUIApp(t)
 	t.Logf("isolated development URL: %s", app.URL)
 	var unauthorized, calls atomic.Int32
+	var unavailable atomic.Bool
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		calls.Add(1)
 		if request.Header.Get("X-Redmine-API-Key") != "ui-redmine-key" {
 			unauthorized.Add(1)
 			w.WriteHeader(401)
+			return
+		}
+		if unavailable.Load() {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		require.Equal(t, http.MethodGet, request.Method)
@@ -158,8 +163,16 @@ func TestUIRedmine(t *testing.T) {
 	}
 	uiRedmineMCP(t, app, true)
 	uiNavigate(t, page, app.URL+"/integrations")
+	before := calls.Load()
+	unavailable.Store(true)
+	require.NoError(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Re-check all", Exact: playwright.Bool(true)}).Click())
+	uiText(t, card, "Not Verified")
+	require.Greater(t, calls.Load(), before)
+	before = calls.Load()
+	unavailable.Store(false)
 	require.NoError(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Re-check all", Exact: playwright.Bool(true)}).Click())
 	uiText(t, card, "Connected")
+	require.Greater(t, calls.Load(), before)
 	require.NoError(t, card.Click())
 	require.NoError(t, form.Locator(".toggle").Click())
 	uiSave(t, page)

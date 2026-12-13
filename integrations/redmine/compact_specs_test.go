@@ -80,8 +80,41 @@ func TestRenderMarkdown_ToolsCovered(t *testing.T) {
 			require.NotContains(t, text, "SECRET_SENTINEL")
 		}
 	}
-	for _, input := range []string{"invalid", "{}", `{"id":42}`, strings.Repeat("x", 40961)} {
+	for _, input := range []string{"invalid", "{}", `{"id":42}`} {
 		_, ok := adapter.RenderMarkdown("redmine_get_issue", []byte(input))
 		require.False(t, ok)
+	}
+}
+
+func TestRenderMarkdown_OutputBounds(t *testing.T) {
+	adapter := New().(*redmine)
+	var detail issueDetail
+	require.NoError(t, json.Unmarshal([]byte(fixtureIssue), &detail))
+	detail.Description = ""
+	payload, err := json.Marshal(detail)
+	require.NoError(t, err)
+	baseline, ok := adapter.RenderMarkdown("redmine_get_issue", payload)
+	require.True(t, ok)
+	for _, test := range []struct {
+		name string
+		size int
+		want bool
+	}{
+		{"below_limit", 40*1024 - 1, true},
+		{"at_limit", 40 * 1024, true},
+		{"above_limit", 40*1024 + 1, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			detail.Description = strings.Repeat("x", test.size-len(baseline))
+			payload, err := json.Marshal(detail)
+			require.NoError(t, err)
+			text, ok := adapter.RenderMarkdown("redmine_get_issue", payload)
+			require.Equal(t, test.want, ok)
+			if test.want {
+				require.Len(t, text, test.size)
+			} else {
+				require.Empty(t, text)
+			}
+		})
 	}
 }
