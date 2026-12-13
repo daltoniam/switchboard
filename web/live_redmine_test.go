@@ -37,6 +37,41 @@ func init() {
 	})
 }
 
+func TestLiveRedmineBootstrap(t *testing.T) {
+	for _, test := range []struct {
+		name, output string
+		valid        bool
+	}{
+		{"plain", "SWITCHBOARD_BOOTSTRAP={\"project_id\":7}\n", true},
+		{"async_logs", "loader output\nSWITCHBOARD_BOOTSTRAP={\"project_id\":7}\nI, [timestamp] INFO -- : asynchronous mailer shutdown\n", true},
+		{"missing_marker", "loader output\n", false},
+		{"malformed", "SWITCHBOARD_BOOTSTRAP={invalid}\n", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var result struct {
+				ProjectID int `json:"project_id"`
+			}
+			err := liveRedmineDecodeBootstrap(test.output, &result)
+			require.Equal(t, test.valid, err == nil)
+			if test.valid {
+				require.Equal(t, 7, result.ProjectID)
+			}
+		})
+	}
+}
+
+func liveRedmineDecodeBootstrap(output string, destination any) error {
+	_, encoded, found := strings.Cut(output, "SWITCHBOARD_BOOTSTRAP=")
+	if !found {
+		return fmt.Errorf("Redmine bootstrap did not return fixture metadata")
+	}
+	line, _, _ := strings.Cut(encoded, "\n")
+	if json.Unmarshal([]byte(strings.TrimSpace(line)), destination) != nil {
+		return fmt.Errorf("Redmine bootstrap returned invalid fixture metadata")
+	}
+	return nil
+}
+
 func liveRedmineProvision(t *testing.T) liveProvision {
 	container := liveStartContainer(t, liveDockerOptions{Image: liveRedmineImage, Ports: []string{"3000/tcp"}, Env: map[string]string{"SECRET_KEY_BASE": "342a691048ab19e95a59610e176f859dc6646b152846f66ed6410485b7943b83"}})
 	host, port := container.Address(t, "3000/tcp")
@@ -93,9 +128,7 @@ puts "SWITCHBOARD_BOOTSTRAP=" + {admin_key: admin.api_key, reader_key: reader.ap
 		ClosedStatusID int    `json:"closed_status_id"`
 		PriorityID     int    `json:"priority_id"`
 	}
-	_, encoded, ok := strings.Cut(output, "SWITCHBOARD_BOOTSTRAP=")
-	require.True(t, ok)
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(encoded)), &bootstrap))
+	require.NoError(t, liveRedmineDecodeBootstrap(output, &bootstrap))
 	require.NotEmpty(t, bootstrap.ReaderKey)
 	target, err := url.Parse(base)
 	require.NoError(t, err)
