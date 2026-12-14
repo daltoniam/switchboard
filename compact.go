@@ -38,15 +38,19 @@ func (f CompactField) Spec() string { return f.spec }
 func (f CompactField) Exclusion() bool { return f.exclude }
 
 // fieldPlan holds pre-computed groupings for a set of CompactField specs.
-// Built once by ParseCompactSpecs; reused on every object in an array.
+// Each compaction call owns its plan and reuses it across rows.
 type fieldPlan struct {
 	scalars      []CompactField            // simple fields + single-member object groups
 	arrayGroups  map[string][]CompactField // outputKey → array field group
-	objectGroups map[string][]CompactField // objectRoot → nested object group (2+ members only)
-	childPlans   map[string][]CompactField // objectRoot → pre-parsed child CompactFields
+	childPlans   map[string]*childPlan     // objectRoot → nested object projection
 	excludes     map[string]bool           // top-level keys to exclude (exact match)
 	globExcludes []string                  // glob patterns to exclude (e.g. "*_url")
 	hasIncludes  bool                      // true if any non-exclude specs exist
+}
+
+type childPlan struct {
+	fields []CompactField
+	plan   *fieldPlan
 }
 
 type columnarResult[T any] struct {
@@ -124,26 +128,31 @@ func CompactValue(value gen.Node, fields []CompactField) gen.Node {
 }
 
 func projectObjects(obj, out gen.Object, plan *fieldPlan) {
-	for root := range plan.objectGroups {
+	for root, child := range plan.childPlans {
 		parent, ok := obj[root].(gen.Object)
 		if !ok {
 			continue
 		}
-		children := plan.childPlans[root]
-		sub := compactTypedObject(parent, children, buildFieldPlan(children))
+		sub := compactTypedObject(parent, child.fields, child.resolve())
 		if len(sub) > 0 {
 			out[root] = sub
 		}
 	}
 }
 
+func (c *childPlan) resolve() *fieldPlan {
+	if c.plan == nil {
+		c.plan = buildFieldPlan(c.fields)
+	}
+	return c.plan
+}
+
 // buildFieldPlan pre-computes groupings from a slice of CompactFields.
 func buildFieldPlan(fields []CompactField) *fieldPlan {
 	plan := &fieldPlan{
-		arrayGroups:  make(map[string][]CompactField),
-		objectGroups: make(map[string][]CompactField),
-		childPlans:   make(map[string][]CompactField),
-		excludes:     make(map[string]bool),
+		arrayGroups: make(map[string][]CompactField),
+		childPlans:  make(map[string]*childPlan),
+		excludes:    make(map[string]bool),
 	}
 
 	// Separate excludes from includes.
@@ -193,14 +202,12 @@ func buildFieldPlan(fields []CompactField) *fieldPlan {
 		}
 	}
 
-	// Split object groups: single-member → scalars (unless sharing a root with
-	// a nested array group), multi-member → objectGroups with pre-parsed children.
+	// A lone field stays flat unless it shares a root with a nested array.
 	for root, group := range rawObjectGroups {
 		if len(group) == 1 && !nestedArrayRoots[root] {
 			plan.scalars = append(plan.scalars, group[0])
 			continue
 		}
-		plan.objectGroups[root] = group
 		childFields := make([]CompactField, 0, len(group))
 		for _, f := range group {
 			cf, err := parseCompactSpec(strings.Join(f.path[1:], "."))
@@ -209,7 +216,7 @@ func buildFieldPlan(fields []CompactField) *fieldPlan {
 			}
 			childFields = append(childFields, cf)
 		}
-		plan.childPlans[root] = childFields
+		plan.childPlans[root] = &childPlan{fields: childFields}
 	}
 
 	return plan
@@ -445,7 +452,7 @@ func compactObject(obj map[string]any, fields []CompactField, plan *fieldPlan) m
 		return out
 	}
 
-	out := make(map[string]any, len(plan.scalars)+len(plan.arrayGroups)+len(plan.objectGroups))
+	out := make(map[string]any, len(plan.scalars)+len(plan.arrayGroups)+len(plan.childPlans))
 
 	// Scalar fields (simple + single-member object groups).
 	for _, f := range plan.scalars {
@@ -456,10 +463,8 @@ func compactObject(obj map[string]any, fields []CompactField, plan *fieldPlan) m
 		out[f.outputKey] = val
 	}
 
-	// Object groups: 2+ specs sharing a root → nested sub-object.
-	for root, group := range plan.objectGroups {
-		childFields := plan.childPlans[root]
-		if sub := compactSubObject(obj, root, group, childFields); len(sub) > 0 {
+	for root, child := range plan.childPlans {
+		if sub := compactSubObject(obj, root, child); len(sub) > 0 {
 			out[root] = sub
 		}
 	}
@@ -535,13 +540,12 @@ func isEmptyValue(v any) bool {
 
 // compactSubObject builds a compacted nested object from specs sharing a root.
 // Uses pre-parsed child fields instead of re-parsing on every call.
-func compactSubObject(obj map[string]any, root string, _ []CompactField, childFields []CompactField) map[string]any {
+func compactSubObject(obj map[string]any, root string, child *childPlan) map[string]any {
 	parentObj, ok := obj[root].(map[string]any)
 	if !ok {
 		return nil
 	}
-	childPlan := buildFieldPlan(childFields)
-	return compactObject(parentObj, childFields, childPlan)
+	return compactObject(parentObj, child.fields, child.resolve())
 }
 
 // columnarMinItems is the minimum array length for columnar format.
