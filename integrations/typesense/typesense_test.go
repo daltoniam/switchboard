@@ -1,0 +1,432 @@
+package typesense
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	mcp "github.com/daltoniam/switchboard"
+	"github.com/stretchr/testify/require"
+)
+
+const collectionFixture = `{"name":"books","num_documents":2,"default_sorting_field":"year","metadata":{"secret":"SECRET_SENTINEL"},"fields":[{"name":"title","type":"string","facet":false,"sort":false,"optional":false,"index":true,"embed":{"api_key":"SECRET_SENTINEL"},"reference":"SECRET_SENTINEL"},{"name":"year","type":"int32","facet":null,"sort":true,"optional":null,"index":true}]}`
+const searchFixture = `{"found":2,"page":1,"search_time_ms":3,"search_cutoff":true,"request_params":{"q":"SECRET_SENTINEL"},"hits":[{"document":{"id":"book-1","title":"SECRET_SENTINEL"},"text_match":578730123365187705,"highlights":[{"snippet":"SECRET_SENTINEL"}]},{"document":{},"text_match_info":{"secret":"SECRET_SENTINEL"}}]}`
+
+func fixture(t *testing.T, handler http.HandlerFunc) (*typesense, mcp.Credentials) {
+	t.Helper()
+	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodGet, r.Method)
+		require.Equal(t, "fixture-key", r.Header.Get("X-TYPESENSE-API-KEY"))
+		require.Equal(t, "application/json", r.Header.Get("Accept"))
+		require.Empty(t, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		handler(w, r)
+	}))
+	t.Cleanup(provider.Close)
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: provider.Certificate().Raw})
+	creds := mcp.Credentials{"base_url": provider.URL, "api_key": "fixture-key", "collections": "books,articles", "ca_cert": string(cert)}
+	adapter := New().(*typesense)
+	require.NoError(t, adapter.Configure(t.Context(), creds))
+	adapter.state.schemas["books"] = keywordSchema{fields: map[string]bool{"title": true}, expires: time.Now().Add(time.Minute)}
+	t.Cleanup(func() { require.NoError(t, adapter.Close()) })
+	return adapter, creds
+}
+
+func execute(t *testing.T, adapter mcp.Integration, name mcp.ToolName, args map[string]any) *mcp.ToolResult {
+	t.Helper()
+	result, err := adapter.Execute(t.Context(), name, args)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	return result
+}
+
+func TestConfigure(t *testing.T) {
+	for _, test := range []struct{ name, key, value string }{
+		{"missing URL", "base_url", ""}, {"HTTP", "base_url", "http://localhost"},
+		{"userinfo", "base_url", "https://reader:SECRET_SENTINEL@example.com"}, {"query", "base_url", "https://example.com?key=SECRET_SENTINEL"},
+		{"fragment", "base_url", "https://example.com#secret"}, {"path", "base_url", "https://example.com/prefix"},
+		{"encoded path", "base_url", "https://example.com/%2f"}, {"port", "base_url", "https://example.com:99999"},
+		{"empty port", "base_url", "https://example.com:"}, {"missing key", "api_key", ""},
+		{"control key", "api_key", "SECRET_SENTINEL\n"}, {"oversize key", "api_key", strings.Repeat("x", 4097)},
+		{"missing scope", "collections", ""}, {"wildcard", "collections", "*"}, {"regex", "collections", "books.*"},
+		{"empty entry", "collections", "books,,articles"}, {"duplicate", "collections", "books,books"},
+		{"traversal", "collections", "../books"}, {"encoded name", "collections", "%62ooks"}, {"invalid CA", "ca_cert", "SECRET_SENTINEL"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			creds := mcp.Credentials{"base_url": "https://example.com", "api_key": "key", "collections": "books"}
+			creds[test.key] = test.value
+			err := New().Configure(t.Context(), creds)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "SECRET_SENTINEL")
+		})
+	}
+}
+
+func TestLifecycle(t *testing.T) {
+	adapter := New().(*typesense)
+	require.Equal(t, "typesense", adapter.Name())
+	require.False(t, adapter.Healthy(t.Context()))
+	require.True(t, execute(t, adapter, "typesense_list_collections", nil).IsError)
+	require.Contains(t, execute(t, adapter, "unknown", nil).Data, "unknown tool")
+	require.Len(t, adapter.Tools(), 3)
+	require.Contains(t, adapter.Tools()[0].Description, "Start here")
+	seen := map[mcp.ToolName]bool{}
+	for _, tool := range adapter.Tools() {
+		require.False(t, seen[tool.Name])
+		seen[tool.Name] = true
+		require.Equal(t, mcp.AccessRead, tool.Access)
+		require.NotEmpty(t, tool.Description)
+		require.True(t, strings.HasPrefix(string(tool.Name), "typesense_"))
+	}
+	require.NoError(t, adapter.Close())
+	require.NoError(t, adapter.Close())
+	configured, creds := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/collections", r.URL.Path)
+		require.Equal(t, "1", r.URL.Query().Get("limit"))
+		_, _ = io.WriteString(w, `[]`)
+	})
+	require.True(t, configured.Healthy(t.Context()))
+	require.NoError(t, configured.Close())
+	require.False(t, configured.Healthy(t.Context()))
+	require.NoError(t, configured.Configure(t.Context(), creds))
+	require.True(t, configured.Healthy(t.Context()))
+	creds["api_key"] = ""
+	require.Error(t, configured.Configure(t.Context(), creds))
+	require.False(t, configured.Healthy(t.Context()))
+}
+
+func TestDispatchMap_AllToolsCovered(t *testing.T) {
+	for _, tool := range New().Tools() {
+		require.Contains(t, dispatch, tool.Name)
+	}
+}
+
+func TestDispatchMap_NoOrphanHandlers(t *testing.T) {
+	for name := range dispatch {
+		found := false
+		for _, tool := range New().Tools() {
+			found = found || tool.Name == name
+		}
+		require.True(t, found, name)
+	}
+}
+
+func TestReadProjection(t *testing.T) {
+	for _, test := range []struct {
+		tool                        mcp.ToolName
+		path, query, body, expected string
+		args                        map[string]any
+	}{
+		{"typesense_list_collections", "/collections", "exclude_fields=fields&limit=20&offset=0", `[` + collectionFixture + `,{"name":"private","num_documents":9,"metadata":"SECRET_SENTINEL"}]`, `"scanned_this_page":2`, nil},
+		{"typesense_get_collection", "/collections/books", "", collectionFixture, `"facet":false`, map[string]any{"collection": "books"}},
+		{"typesense_search_documents", "/collections/books/documents/search", "enable_highlight_v1=false&highlight_fields=none&include_fields=id&page=1&per_page=10&q=hello+world&query_by=title&search_cutoff_ms=2000", searchFixture, `578730123365187705`, map[string]any{"collection": "books", "q": "hello world", "query_by": "title"}},
+	} {
+		t.Run(string(test.tool), func(t *testing.T) {
+			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, test.path, r.URL.Path)
+				require.Equal(t, test.query, r.URL.RawQuery)
+				_, _ = io.WriteString(w, test.body)
+			})
+			result := execute(t, adapter, test.tool, test.args)
+			require.False(t, result.IsError, result.Data)
+			require.Contains(t, result.Data, test.expected)
+			require.NotContains(t, result.Data, "SECRET_SENTINEL")
+			require.NotContains(t, result.Data, "private")
+			fields, ok := adapter.CompactSpec(test.tool)
+			require.True(t, ok)
+			compacted, err := mcp.CompactJSON([]byte(result.Data), fields)
+			require.NoError(t, err)
+			require.Contains(t, string(compacted), test.expected)
+			require.NotContains(t, string(compacted), "SECRET_SENTINEL")
+			if test.tool == "typesense_search_documents" {
+				require.Contains(t, result.Data, `"search_cutoff":true`)
+				require.NotContains(t, result.Data, `"document_id":""`)
+				require.NotContains(t, result.Data, `"text_match":0`)
+			}
+		})
+	}
+}
+
+func TestPagination(t *testing.T) {
+	for _, test := range []struct {
+		name, body    string
+		offset, limit int
+		next          any
+		returned      int
+	}{
+		{"filtered full", `[{"name":"private","num_documents":1}]`, 0, 1, float64(1), 0},
+		{"middle", `[{"name":"books","num_documents":2}]`, 5, 1, float64(6), 1},
+		{"last", `[{"name":"books","num_documents":2}]`, 0, 2, float64(-1), 1},
+		{"empty", `[]`, 0, 20, float64(-1), 0},
+		{"maximum", `[{"name":"books","num_documents":2}]`, 10000, 1, float64(-1), 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, fmt.Sprint(test.offset), r.URL.Query().Get("offset"))
+				_, _ = io.WriteString(w, test.body)
+			})
+			result := execute(t, adapter, "typesense_list_collections", map[string]any{"offset": test.offset, "limit": test.limit})
+			require.False(t, result.IsError, result.Data)
+			var output map[string]any
+			require.NoError(t, json.Unmarshal([]byte(result.Data), &output))
+			require.Equal(t, test.next, output["next_offset"])
+			require.Equal(t, float64(test.returned), output["returned"])
+		})
+	}
+}
+
+func TestArgumentBoundary(t *testing.T) {
+	var requests atomic.Int32
+	adapter, _ := fixture(t, func(http.ResponseWriter, *http.Request) { requests.Add(1) })
+	for _, test := range []struct {
+		name string
+		tool mcp.ToolName
+		args map[string]any
+	}{
+		{"negative offset", "typesense_list_collections", map[string]any{"offset": -1}},
+		{"large offset", "typesense_list_collections", map[string]any{"offset": 10001}},
+		{"zero limit", "typesense_list_collections", map[string]any{"limit": 0}},
+		{"large limit", "typesense_list_collections", map[string]any{"limit": 51}},
+		{"fraction", "typesense_list_collections", map[string]any{"limit": 1.5}},
+		{"bad type", "typesense_list_collections", map[string]any{"limit": true}},
+		{"null", "typesense_list_collections", map[string]any{"limit": nil}},
+		{"missing collection", "typesense_get_collection", nil},
+		{"outside scope", "typesense_get_collection", map[string]any{"collection": "private"}},
+		{"path", "typesense_get_collection", map[string]any{"collection": "../books"}},
+		{"wrong text type", "typesense_get_collection", map[string]any{"collection": []string{"books"}}},
+		{"wildcard", "typesense_search_documents", map[string]any{"q": " * "}},
+		{"empty query", "typesense_search_documents", map[string]any{"q": " "}},
+		{"long query", "typesense_search_documents", map[string]any{"q": strings.Repeat("x", 257)}},
+		{"nested field", "typesense_search_documents", map[string]any{"query_by": "author.name"}},
+		{"join field", "typesense_search_documents", map[string]any{"query_by": "$authors(name)"}},
+		{"wildcard field", "typesense_search_documents", map[string]any{"query_by": "title*"}},
+		{"many fields", "typesense_search_documents", map[string]any{"query_by": "a,b,c,d,e,f"}},
+		{"zero page", "typesense_search_documents", map[string]any{"page": 0}},
+		{"large page", "typesense_search_documents", map[string]any{"page": 101}},
+		{"large page size", "typesense_search_documents", map[string]any{"per_page": 21}},
+		{"filter injection", "typesense_search_documents", map[string]any{"filter_by": "$authors(name:*)"}},
+		{"URL injection", "typesense_search_documents", map[string]any{"base_url": "https://evil.invalid"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := map[string]any{}
+			if test.tool == "typesense_search_documents" {
+				args = map[string]any{"collection": "books", "q": "hello", "query_by": "title"}
+			}
+			for key, value := range test.args {
+				args[key] = value
+			}
+			require.True(t, execute(t, adapter, test.tool, args).IsError)
+		})
+	}
+	require.Zero(t, requests.Load())
+}
+
+func TestResponseBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		tool mcp.ToolName
+		body string
+	}{
+		{"null list", "typesense_list_collections", `null`},
+		{"missing count", "typesense_list_collections", `[{"name":"books"}]`},
+		{"mismatched collection", "typesense_get_collection", `{"name":"articles","num_documents":0,"fields":[]}`},
+		{"missing schema", "typesense_get_collection", `{"name":"books","num_documents":0}`},
+		{"missing field type", "typesense_get_collection", `{"name":"books","num_documents":0,"fields":[{"name":"title"}]}`},
+		{"missing found", "typesense_search_documents", `{"page":1,"hits":[]}`},
+		{"missing hits", "typesense_search_documents", `{"found":0,"page":1}`},
+		{"wrong page", "typesense_search_documents", `{"found":0,"page":2,"hits":[]}`},
+		{"negative count", "typesense_search_documents", `{"found":-1,"page":1,"hits":[]}`},
+		{"oversize ID", "typesense_search_documents", `{"found":1,"page":1,"hits":[{"document":{"id":"` + strings.Repeat("x", 513) + `"}}]}`},
+		{"trailing JSON", "typesense_list_collections", `[] {}`},
+		{"non JSON", "typesense_list_collections", `SECRET_SENTINEL`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, test.body) })
+			result := execute(t, adapter, test.tool, anyForTool(test.tool))
+			require.True(t, result.IsError, result.Data)
+			require.NotContains(t, result.Data, "SECRET_SENTINEL")
+		})
+	}
+}
+
+func anyForTool(tool mcp.ToolName) map[string]any {
+	switch tool {
+	case "typesense_get_collection":
+		return map[string]any{"collection": "books"}
+	case "typesense_search_documents":
+		return map[string]any{"collection": "books", "q": "hello", "query_by": "title"}
+	default:
+		return nil
+	}
+}
+
+func TestHTTPFailures(t *testing.T) {
+	for _, status := range []int{204, 301, 400, 401, 403, 404, 429, 500} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			var requests atomic.Int32
+			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Retry-After", "12")
+				w.Header().Set("Location", "https://evil.invalid/SECRET_SENTINEL")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"message":"SECRET_SENTINEL"}`)
+			})
+			result := execute(t, adapter, "typesense_list_collections", nil)
+			require.True(t, result.IsError)
+			require.NotContains(t, result.Data, "SECRET_SENTINEL")
+			require.Equal(t, int32(1), requests.Load())
+			if status == 429 {
+				require.Contains(t, result.Data, "12")
+			}
+		})
+	}
+}
+
+func TestBoundsAndTLS(t *testing.T) {
+	t.Run("decompressed response", func(t *testing.T) {
+		adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			writer := gzip.NewWriter(w)
+			_, _ = io.WriteString(writer, `[{"name":"books","num_documents":1,"secret":"`+strings.Repeat("x", 2<<20)+`"}]`)
+			require.NoError(t, writer.Close())
+		})
+		require.Contains(t, execute(t, adapter, "typesense_list_collections", nil).Data, "too large")
+	})
+	t.Run("certificate verification", func(t *testing.T) {
+		adapter, creds := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `[]`) })
+		creds["ca_cert"] = ""
+		require.NoError(t, adapter.Configure(t.Context(), creds))
+		require.False(t, adapter.Healthy(t.Context()))
+	})
+	t.Run("deadline", func(t *testing.T) {
+		adapter, _ := fixture(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		result, err := adapter.Execute(ctx, "typesense_list_collections", nil)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.Contains(t, result.Data, "request failed")
+	})
+}
+
+func TestSchemaTruncationAndOutputCap(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		fields    int
+		fieldName string
+		wantError bool
+	}{
+		{"bounded schema", 201, "title", false}, {"output budget", 200, strings.Repeat("x", 512), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fields := make([]map[string]any, test.fields)
+			for index := range fields {
+				fields[index] = map[string]any{"name": test.fieldName, "type": "string", "facet": false, "sort": false, "optional": false, "index": true}
+			}
+			body, err := json.Marshal(map[string]any{"name": "books", "num_documents": 2, "fields": fields})
+			require.NoError(t, err)
+			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+			result := execute(t, adapter, "typesense_get_collection", anyForTool("typesense_get_collection"))
+			require.Equal(t, test.wantError, result.IsError, result.Data)
+			if !test.wantError {
+				require.Contains(t, result.Data, `"schema_truncated":true`)
+				require.Contains(t, result.Data, `"total_fields":201`)
+			}
+		})
+	}
+}
+
+func TestCompactionPreservesEmptyResults(t *testing.T) {
+	for _, test := range []struct {
+		tool           mcp.ToolName
+		body, expected string
+	}{
+		{"typesense_list_collections", `[]`, `"next_offset":-1`},
+		{"typesense_search_documents", `{"found":0,"page":1,"hits":[]}`, `"hits":[]`},
+		{"typesense_get_collection", `{"name":"books","num_documents":0,"fields":[]}`, `"fields":[]`},
+	} {
+		t.Run(string(test.tool), func(t *testing.T) {
+			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, test.body) })
+			result := execute(t, adapter, test.tool, anyForTool(test.tool))
+			require.False(t, result.IsError, result.Data)
+			fields, ok := adapter.CompactSpec(test.tool)
+			require.True(t, ok)
+			compacted, err := mcp.CompactJSON([]byte(result.Data), fields)
+			require.NoError(t, err)
+			require.Contains(t, string(compacted), test.expected)
+		})
+	}
+}
+
+func TestKeywordOnlySchemaBoundary(t *testing.T) {
+	var searches atomic.Int32
+	adapter, creds := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/documents/search") {
+			searches.Add(1)
+			_, _ = io.WriteString(w, searchFixture)
+			return
+		}
+		_, _ = io.WriteString(w, `{"name":"books","num_documents":1,"fields":[{"name":"title","type":"string","index":true},{"name":"embedding","type":"float[]","index":true,"embed":{"api_key":"SECRET_SENTINEL"}},{"name":"author","type":"object","index":true},{"name":"hidden","type":"string","index":false}]}`)
+	})
+	require.NoError(t, adapter.Configure(t.Context(), creds))
+	require.True(t, execute(t, adapter, "typesense_search_documents", anyForTool("typesense_search_documents")).IsError)
+	require.Zero(t, searches.Load())
+	require.False(t, execute(t, adapter, "typesense_get_collection", anyForTool("typesense_get_collection")).IsError)
+	for _, field := range []string{"embedding", "author", "hidden", "absent"} {
+		t.Run(field, func(t *testing.T) {
+			args := anyForTool("typesense_search_documents")
+			args["query_by"] = field
+			require.True(t, execute(t, adapter, "typesense_search_documents", args).IsError)
+		})
+	}
+	require.Zero(t, searches.Load())
+	require.False(t, execute(t, adapter, "typesense_search_documents", anyForTool("typesense_search_documents")).IsError)
+	require.Equal(t, int32(1), searches.Load())
+	adapter.state.schemaMu.Lock()
+	schema := adapter.state.schemas["books"]
+	schema.expires = time.Now().Add(-time.Second)
+	adapter.state.schemas["books"] = schema
+	adapter.state.schemaMu.Unlock()
+	require.True(t, execute(t, adapter, "typesense_search_documents", anyForTool("typesense_search_documents")).IsError)
+	require.Equal(t, int32(1), searches.Load())
+}
+
+func TestConcurrentReconfiguration(t *testing.T) {
+	adapter, creds := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `[]`) })
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			for range 10 {
+				result, err := adapter.Execute(t.Context(), "typesense_list_collections", nil)
+				require.NoError(t, err)
+				require.NotNil(t, result)
+			}
+		})
+	}
+	for range 5 {
+		require.NoError(t, adapter.Close())
+		require.NoError(t, adapter.Configure(t.Context(), creds))
+	}
+	workers.Wait()
+}
+
+func TestFieldCompactionSpecs_NoOrphanSpecs(t *testing.T) {
+	for name := range fieldCompactionSpecs {
+		require.Contains(t, dispatch, name)
+	}
+	for name := range dispatch {
+		fields, ok := New().(*typesense).CompactSpec(name)
+		require.True(t, ok)
+		require.NotEmpty(t, fields)
+	}
+}
