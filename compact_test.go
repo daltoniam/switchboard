@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/ohler55/ojg/gen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -717,6 +718,82 @@ func TestCompactJSON_PrecomputedGrouping(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(want), &wantVal))
 	require.NoError(t, json.Unmarshal(got, &gotVal))
 	assert.Equal(t, wantVal, gotVal)
+}
+
+func TestFieldPlan_ChildReuse(t *testing.T) {
+	specs := []string{"sha", "commit.message", "commit.author.name", "commit.author.date", "html_url"}
+	fields, err := ParseCompactSpecs(specs)
+	require.NoError(t, err)
+
+	t.Run("typed", func(t *testing.T) {
+		plan := buildFieldPlan(fields)
+		checkChildReuse(t, fields, plan, func(raw string) {
+			value, err := ParseJSONValue([]byte(raw))
+			require.NoError(t, err)
+			obj, ok := value.(gen.Object)
+			require.True(t, ok)
+			compactTypedObject(obj, fields, plan)
+		})
+	})
+	t.Run("generic", func(t *testing.T) {
+		plan := buildFieldPlan(fields)
+		checkChildReuse(t, fields, plan, func(raw string) {
+			var obj map[string]any
+			require.NoError(t, json.Unmarshal([]byte(raw), &obj))
+			compactObject(obj, fields, plan)
+		})
+	})
+}
+
+func checkChildReuse(t *testing.T, fields []CompactField, plan *fieldPlan, project func(string)) {
+	t.Helper()
+	project(`{}`)
+	project(`{"commit":false}`)
+	require.Nil(t, plan.childPlans["commit"].plan)
+
+	project(`{"commit":{"message":"a","author":{"name":"A","date":"1"}}}`)
+	commit := plan.childPlans["commit"].plan
+	require.NotNil(t, commit)
+	author := commit.childPlans["author"].plan
+	require.NotNil(t, author)
+
+	project(`{"commit":{"message":"b","author":{"name":"B","date":"2"}}}`)
+	require.Same(t, commit, plan.childPlans["commit"].plan)
+	require.Same(t, author, commit.childPlans["author"].plan)
+	require.Nil(t, buildFieldPlan(fields).childPlans["commit"].plan)
+}
+
+func TestCompact_ChildShapes(t *testing.T) {
+	tests := []struct {
+		name        string
+		specs       []string
+		input, want string
+	}{
+		{"flat", []string{"commit.message", "commit.author.name"},
+			`{"commit":{"message":"m","author":{"name":"A"}}}`,
+			`{"commit":{"message":"m","author.name":"A"}}`},
+		{"array", []string{"data.total", "data.items[].id"},
+			`{"data":{"total":1,"items":[{"id":"x"}]}}`,
+			`{"data":{"total":1,"items":["x"]}}`},
+		{"rows", []string{"commit.message", "commit.author.name", "commit.author.date"},
+			`[{},{"commit":{"author":{"name":"A","date":"1","id":3}}},{"commit":{"message":"b"}}]`,
+			`[{},{"commit":{"author":{"name":"A","date":"1"}}},{"commit":{"message":"b"}}]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fields, err := ParseCompactSpecs(tt.specs)
+			require.NoError(t, err)
+			typed, err := CompactJSON([]byte(tt.input), fields)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(typed))
+
+			var input any
+			require.NoError(t, json.Unmarshal([]byte(tt.input), &input))
+			generic, err := json.Marshal(CompactAny(input, fields))
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(generic))
+		})
+	}
 }
 
 func TestParseCompactSpec_Rename(t *testing.T) {
