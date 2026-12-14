@@ -11,7 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	mcp "github.com/daltoniam/switchboard"
 	"github.com/stretchr/testify/assert"
@@ -159,6 +162,49 @@ func TestLogCache(t *testing.T) {
 	logs, ok := cache.get("test-id")
 	assert.True(t, ok)
 	assert.Equal(t, "log content here", logs)
+}
+
+func TestLogCache_Sweep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newLogCache()
+		c.set("run", "old")
+		c.set("other:build", "task")
+		c.set("other", "first")
+		time.Sleep(15 * time.Minute)
+		c.set("other", "latest")
+		time.Sleep(15 * time.Minute)
+		_, ok := c.get("run")
+		require.True(t, ok)
+		time.Sleep(time.Nanosecond)
+		c.set("new", "fresh")
+		assert.NotContains(t, c.entries, "run")
+		assert.NotContains(t, c.entries, "other:build")
+		require.Len(t, c.entries, 2)
+		got, ok := c.get("other")
+		require.True(t, ok)
+		assert.Equal(t, "latest", got)
+		assert.Equal(t, "fresh", c.entries["new"].logs)
+	})
+}
+
+func TestLogCache_ConcurrentSweep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newLogCache()
+		c.set("old", "expired")
+		time.Sleep(logsCacheTTL + time.Nanosecond)
+
+		var wg sync.WaitGroup
+		for range 100 {
+			wg.Go(func() { c.get("old") })
+			wg.Go(func() { c.set("new", "live") })
+		}
+		wg.Wait()
+
+		assert.NotContains(t, c.entries, "old")
+		got, ok := c.get("new")
+		require.True(t, ok)
+		assert.Equal(t, "live", got)
+	})
 }
 
 // --- Transform CLI references tests ---

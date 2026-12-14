@@ -28,8 +28,9 @@ type logCacheEntry struct {
 }
 
 type logCache struct {
-	mu      sync.RWMutex
-	entries map[string]*logCacheEntry
+	mu        sync.RWMutex
+	entries   map[string]*logCacheEntry
+	nextSweep time.Time
 }
 
 func newLogCache() *logCache {
@@ -49,9 +50,20 @@ func (c *logCache) get(id string) (string, bool) {
 func (c *logCache) set(id, logs string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	now := time.Now()
+	expiresAt := now.Add(logsCacheTTL)
+	if now.After(c.nextSweep) {
+		for key, entry := range c.entries {
+			if now.After(entry.expiresAt) {
+				delete(c.entries, key)
+			}
+		}
+		c.nextSweep = expiresAt
+	}
 	c.entries[id] = &logCacheEntry{
 		logs:      logs,
-		expiresAt: time.Now().Add(logsCacheTTL),
+		expiresAt: expiresAt,
 	}
 }
 
