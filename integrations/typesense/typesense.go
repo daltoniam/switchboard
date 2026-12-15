@@ -253,11 +253,14 @@ func (c *apiClient) get(ctx context.Context, path string, query url.Values, outp
 		case http.StatusNotFound:
 			return fmt.Errorf("typesense: HTTP 404, collection or supported API route not found")
 		case http.StatusTooManyRequests:
-			wait := mcp.ParseRetryAfter(response.Header.Get("Retry-After"))
-			if date, err := http.ParseTime(response.Header.Get("Retry-After")); err == nil {
-				wait = min(max(time.Until(date), 0), time.Minute).Round(time.Second)
+			wait, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 64)
+			if err != nil || wait < 0 {
+				wait = 0
 			}
-			return fmt.Errorf("typesense: HTTP 429, rate limited; retry after %d seconds (no automatic retry)", int(wait.Seconds()))
+			if date, err := http.ParseTime(response.Header.Get("Retry-After")); err == nil {
+				wait = max(date.Unix()-time.Now().Unix(), 0)
+			}
+			return fmt.Errorf("typesense: HTTP 429, rate limited; retry after %d seconds (no automatic retry)", wait)
 		default:
 			return fmt.Errorf("typesense: HTTP %d, request rejected or service unavailable (redirects are not followed)", response.StatusCode)
 		}

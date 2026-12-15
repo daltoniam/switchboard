@@ -45,7 +45,7 @@ Schema responses include name, document count, optional default sorting field an
 
 Search uses page 1..100 and per-page 1..20 (default 10). Results preserve found count, page, requested page size and optional timing/cutoff. Missing IDs or scores are not invented; scores retain their integer precision in adapter JSON. Empty arrays remain explicit in compacted output. IDs and schema text are untrusted data, never URLs to follow.
 
-Each operation has a 15-second overall deadline, 2 MiB decompressed upstream ceiling and 40 KiB projected-output ceiling. Oversized or invalid responses fail explicitly instead of silently clipping pages. A schema's declared truncation is the only partial field-list result. Rate-limit errors return a sanitized, bounded numeric/HTTP-date `Retry-After` suggestion; no automatic retry or server-level retry loop is enabled. Other HTTP statuses are distinct and errors never echo upstream bodies, credentials or URLs.
+Each operation has a 15-second overall deadline, 2 MiB decompressed upstream ceiling and 40 KiB projected-output ceiling. Oversized or invalid responses fail explicitly instead of silently clipping pages. A schema's declared truncation is the only partial field-list result. Rate-limit errors return a sanitized numeric/HTTP-date `Retry-After` suggestion in whole seconds, rounded up for dates without shortening the server's delay. Numeric delays must fit a signed 64-bit integer; missing, invalid, negative or overflowing values report zero seconds. No automatic retry or server-level retry loop is enabled. Other HTTP statuses are distinct and errors never echo upstream bodies, credentials or URLs.
 
 ## Verification
 

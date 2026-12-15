@@ -271,13 +271,12 @@ func anyForTool(tool mcp.ToolName) map[string]any {
 }
 
 func TestHTTPFailures(t *testing.T) {
-	for _, status := range []int{204, 301, 400, 401, 403, 404, 429, 500} {
+	for _, status := range []int{204, 400, 401, 403, 404, 429, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var requests atomic.Int32
 			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
 				w.Header().Set("Retry-After", "12")
-				w.Header().Set("Location", "https://evil.invalid/SECRET_SENTINEL")
 				w.WriteHeader(status)
 				_, _ = io.WriteString(w, `{"message":"SECRET_SENTINEL"}`)
 			})
@@ -288,6 +287,84 @@ func TestHTTPFailures(t *testing.T) {
 			if status == 429 {
 				require.Contains(t, result.Data, "12")
 			}
+		})
+	}
+}
+
+func TestRedirectPolicy(t *testing.T) {
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			for _, follow := range []bool{false, true} {
+				t.Run(fmt.Sprintf("follow=%t", follow), func(t *testing.T) {
+					var sourceRequests, destinationRequests atomic.Int32
+					destination := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						destinationRequests.Add(1)
+						require.Equal(t, "fixture-key", r.Header.Get("X-TYPESENSE-API-KEY"))
+						_, _ = io.WriteString(w, `[]`)
+					}))
+					t.Cleanup(destination.Close)
+					adapter, creds := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+						sourceRequests.Add(1)
+						http.Redirect(w, r, destination.URL+"/SECRET_SENTINEL", status)
+					})
+					creds["ca_cert"] += string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: destination.Certificate().Raw}))
+					require.NoError(t, adapter.Configure(t.Context(), creds))
+					if follow {
+						adapter.state.client.CheckRedirect = nil
+					}
+					result := execute(t, adapter, "typesense_list_collections", nil)
+					require.Equal(t, int32(1), sourceRequests.Load())
+					if follow {
+						require.Equal(t, int32(1), destinationRequests.Load())
+						require.False(t, result.IsError, result.Data)
+					} else {
+						require.Zero(t, destinationRequests.Load())
+						require.True(t, result.IsError, result.Data)
+						require.Contains(t, result.Data, fmt.Sprintf("HTTP %d", status))
+					}
+					require.NotContains(t, result.Data, "SECRET_SENTINEL")
+				})
+			}
+		})
+	}
+}
+
+func TestRetryAfterGuidance(t *testing.T) {
+	for _, test := range []struct {
+		name, header string
+		seconds      int64
+	}{
+		{"numeric", "12", 12},
+		{"long numeric", "600", 600},
+		{"large numeric", "9223372036854775807", 9223372036854775807},
+		{"future date", time.Now().Add(10 * time.Minute).UTC().Format(http.TimeFormat), 600},
+		{"distant date", "Fri, 31 Dec 9999 23:59:59 GMT", 253402300799 - time.Now().Unix()},
+		{"past date", time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat), 0},
+		{"invalid", "SECRET_SENTINEL", 0},
+		{"negative", "-1", 0},
+		{"overflow", "18446744073709551616", 0},
+		{"missing", "", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Retry-After", test.header)
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"message":"SECRET_SENTINEL"}`)
+			})
+			result := execute(t, adapter, "typesense_list_collections", nil)
+			require.True(t, result.IsError, result.Data)
+			var seconds int64
+			_, err := fmt.Sscanf(result.Data, "typesense: HTTP 429, rate limited; retry after %d seconds (no automatic retry)", &seconds)
+			require.NoError(t, err)
+			if strings.Contains(test.name, "date") && test.seconds > 0 {
+				require.InDelta(t, test.seconds, seconds, 5)
+			} else {
+				require.Equal(t, test.seconds, seconds)
+			}
+			require.Equal(t, int32(1), requests.Load())
+			require.NotContains(t, result.Data, "SECRET_SENTINEL")
 		})
 	}
 }
