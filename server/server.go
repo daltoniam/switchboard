@@ -845,7 +845,9 @@ func extractSharedParameters(tools []searchToolInfo) map[string]string {
 
 	for i := range tools {
 		for name, desc := range tools[i].Parameters {
-			if candidates[name] == desc {
+			sharedDesc, ok := candidates[name]
+			isShared := ok && sharedDesc == desc
+			if isShared {
 				delete(tools[i].Parameters, name)
 			}
 		}

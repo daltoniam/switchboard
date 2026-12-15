@@ -3254,13 +3254,13 @@ func TestSearch_SharedParametersExtracted(t *testing.T) {
 				{Name: mcp.ToolName("t_list_commits"), Description: "List commits", Parameters: map[string]string{"owner": "Repository owner", "repo": "Repository name", "sha": "Branch or SHA"}},
 				{Name: mcp.ToolName("t_list_branches"), Description: "List branches", Parameters: map[string]string{"owner": "Repository owner", "repo": "Repository name"}},
 				{Name: mcp.ToolName("t_list_releases"), Description: "List releases", Parameters: map[string]string{"owner": "Repository owner", "repo": "Repository name"}},
-				{Name: mcp.ToolName("t_list_tags"), Description: "List tags", Parameters: map[string]string{"owner": "Repository owner", "repo": "Repository name"}},
+				{Name: mcp.ToolName("t_list_tags"), Description: "List tags", Parameters: map[string]string{"owner": "Repository owner", "repo": "Repository name", "cursor": ""}},
 			},
 			wantSharedParams: map[string]string{
 				"owner": "Repository owner",
 				"repo":  "Repository name",
 			},
-			wantKeptPerTool: []string{"state", "issue_number", "base", "pull_number", "sha"},
+			wantKeptPerTool: []string{"state", "issue_number", "base", "pull_number", "sha", "cursor"},
 		},
 		{
 			name: "keeps params with same name but different description per-tool",
