@@ -186,6 +186,12 @@ func TestProjectRouter_SearchFiltersTools(t *testing.T) {
 	assert.Contains(t, names, "github_get_issue")
 	assert.NotContains(t, names, "github_delete_repo")
 
+	ranked, err := handler(context.Background(), projectToolRequest("search", map[string]any{"query": "github"}))
+	require.NoError(t, err)
+	page := parseSearchResponse(t, ranked)
+	require.Equal(t, 2, page.Total)
+	assert.Equal(t, []string{"github_get_issue", "github_list_issues"}, searchToolNames(t, page))
+
 	_ = srv
 }
 

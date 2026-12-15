@@ -212,7 +212,7 @@ func (pr *ProjectRouter) makeSearchHandler(scopeRule *project.ScopeRule) mcpsdk.
 		var results []searchToolInfo
 		if query != "" {
 			for _, r := range scoreTools(query, permitted, pr.search.IDF, pr.search.SynMap) {
-				results = append(results, toToolInfo(r))
+				results = append(results, toolDefToInfo(r.Integration, r.Tool))
 			}
 		} else {
 			for _, ti := range permitted {
