@@ -776,7 +776,7 @@ func (s *Server) scoredSearch(query, integration string) []searchToolInfo {
 	scored := scoreTools(query, candidates, idf, synMap)
 	all := make([]searchToolInfo, len(scored))
 	for i, r := range scored {
-		all[i] = toToolInfo(r)
+		all[i] = toolDefToInfo(r.Integration, r.Tool)
 	}
 	return all
 }

@@ -9,6 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestToolDefToInfo(t *testing.T) {
+	tool := mcp.ToolDefinition{
+		Name:        "github_list_issues",
+		Description: "List issues",
+		Parameters:  map[string]string{"owner": "Repository owner"},
+		Required:    []string{"owner"},
+	}
+	got := toolDefToInfo("github", tool)
+	assert.Equal(t, "github", got.Integration)
+	assert.Equal(t, "github_list_issues", got.Name)
+	assert.Equal(t, "List issues", got.Description)
+	assert.Equal(t, []string{"owner"}, got.Required)
+	assert.Equal(t, "Repository owner", got.Parameters["owner"])
+
+	delete(got.Parameters, "owner")
+	assert.Equal(t, "Repository owner", tool.Parameters["owner"])
+
+	empty := toolDefToInfo("github", mcp.ToolDefinition{})
+	assert.Equal(t, map[string]string{}, empty.Parameters)
+}
+
 func TestBuildSynonymMap(t *testing.T) {
 	tests := []struct {
 		name   string

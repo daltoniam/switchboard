@@ -75,23 +75,6 @@ type SearchIndex struct {
 	AllTools []toolWithIntegration
 }
 
-// toToolInfo converts a scored result to a search response entry.
-// Copies parameters to avoid mutating the original tool definition.
-func toToolInfo(r scoredResult) searchToolInfo {
-	params := make(map[string]string, len(r.Tool.Parameters))
-	for k, v := range r.Tool.Parameters {
-		params[k] = v
-	}
-	return searchToolInfo{
-		Integration: r.Integration,
-		Name:        string(r.Tool.Name),
-		Description: r.Tool.Description,
-		Parameters:  params,
-		Required:    r.Tool.Required,
-	}
-}
-
-// toolDefToInfo converts a raw tool definition to a search response entry.
 func toolDefToInfo(integration string, tool mcp.ToolDefinition) searchToolInfo {
 	params := make(map[string]string, len(tool.Parameters))
 	for k, v := range tool.Parameters {
