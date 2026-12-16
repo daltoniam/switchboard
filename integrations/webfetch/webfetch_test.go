@@ -3,8 +3,10 @@ package webfetch
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -205,7 +207,8 @@ func TestFetchURL_TimeoutClamped(t *testing.T) {
 	assert.Contains(t, res.Data, "ok")
 }
 
-func TestIsPrivateHost(t *testing.T) {
+func TestValidateURL_HostPolicy(t *testing.T) {
+	wf := New().(*webfetch)
 	tests := []struct {
 		host    string
 		private bool
@@ -221,7 +224,8 @@ func TestIsPrivateHost(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.host, func(t *testing.T) {
-			assert.Equal(t, tc.private, isPrivateHost(tc.host))
+			u := &url.URL{Scheme: "https", Host: net.JoinHostPort(tc.host, "443")}
+			assert.Equal(t, tc.private, wf.validateURL(u) != nil)
 		})
 	}
 }
@@ -253,7 +257,9 @@ func TestExtractReadableText(t *testing.T) {
 <nav>nav</nav><h1>Hello</h1><p>World</p><pre><code>code_block</code></pre>
 <footer>foot</footer></html>`
 
-	out := extractReadableText(input)
+	var d document
+	require.NoError(t, d.extractHTML([]byte(input), &url.URL{Scheme: "https", Host: "example.org"}))
+	out := d.body
 	assert.Contains(t, out, "Hello")
 	assert.Contains(t, out, "World")
 	assert.Contains(t, out, "code_block")
