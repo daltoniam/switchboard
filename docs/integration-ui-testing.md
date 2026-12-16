@@ -52,6 +52,8 @@ When a server log or container log is shown after a failure, it is only for `liv
 
 On pull requests and pushes to `main`, the `live-integration` workflow runs `scripts/live-targets.sh` to choose specs: changed integrations and their specs, or every spec when shared code (root Go files, `server/`, `config/`, `cmd/`, `web/*.go`, the harness, `go.mod`) changes. A new `integrations/<name>/` directory without `web/live_<name>_test.go` fails the job. The job holds no secrets and uploads `dist/live-artifacts/` as masked evidence.
 
+CI builds the server, Go test binary and Playwright installer once. Up to six runners share those binaries. Each runner starts at most two integrations at a time, with a separate 20-minute timeout for each. A failure leaves the other tests running. Each runner uploads its own masked evidence, and the required `live-integration` check waits for every runner.
+
 ## Orca browser walkthrough
 
 In addition to repeatable tests, the automation must drive the new integration's actual local UI using Go Playwright, agent-browser, or Chrome DevTools. Playwright is already available and is the default; no additional CLI dependency is required. If using agent-browser, pin its version and load its installed workflow instructions. Never attach to a personal browser session.

@@ -22,7 +22,7 @@ specs="$(git ls-tree -r --name-only "$head" -- web/ |
 has_spec() { printf '%s\n' "$specs" | grep -qx "$1"; }
 
 # Changes to shared code can break any integration, so they run every spec.
-shared='^(go\.(mod|sum)|Makefile|[^/]+\.go|server/|config/|cmd/|web/[^/]+\.go|web/templates/|scripts/live-targets\.sh|\.github/workflows/live-integration\.yml)'
+shared='^(go\.(mod|sum)|Makefile|[^/]+\.go|server/|config/|cmd/|web/[^/]+\.go|web/templates/|scripts/live-(targets|shards)\.sh|\.github/workflows/live-integration\.yml)'
 
 targets=""
 missing=""
