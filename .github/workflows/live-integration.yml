@@ -60,10 +60,11 @@ jobs:
         env:
           TARGETS: ${{ steps.targets.outputs.targets }}
         run: |
+          make build
           status=0
           for name in $TARGETS; do
             echo "::group::live $name"
-            if make test-live INTEGRATION="$name"; then
+            if make --assume-old=build test-live INTEGRATION="$name"; then
               echo "live $name: passed" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "live $name: FAILED" >> "$GITHUB_STEP_SUMMARY"
