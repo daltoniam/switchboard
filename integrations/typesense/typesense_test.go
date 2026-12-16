@@ -403,12 +403,19 @@ func TestSchemaTruncationAndOutputCap(t *testing.T) {
 		fieldName string
 		wantError bool
 	}{
-		{"bounded schema", 201, "title", false}, {"output budget", 200, strings.Repeat("x", 512), true},
+		{"below schema limit", 199, "title", false},
+		{"at schema limit", 200, "title", false},
+		{"bounded schema", 201, "title", false},
+		{"output budget", 200, strings.Repeat("x", 512), true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fields := make([]map[string]any, test.fields)
 			for index := range fields {
-				fields[index] = map[string]any{"name": test.fieldName, "type": "string", "facet": false, "sort": false, "optional": false, "index": true}
+				name := test.fieldName
+				if !test.wantError {
+					name = fmt.Sprintf("%s_%03d", name, index)
+				}
+				fields[index] = map[string]any{"name": name, "type": "string", "facet": false, "sort": false, "optional": false, "index": true}
 			}
 			body, err := json.Marshal(map[string]any{"name": "books", "num_documents": 2, "fields": fields})
 			require.NoError(t, err)
@@ -416,8 +423,16 @@ func TestSchemaTruncationAndOutputCap(t *testing.T) {
 			result := execute(t, adapter, "typesense_get_collection", anyForTool("typesense_get_collection"))
 			require.Equal(t, test.wantError, result.IsError, result.Data)
 			if !test.wantError {
-				require.Contains(t, result.Data, `"schema_truncated":true`)
-				require.Contains(t, result.Data, `"total_fields":201`)
+				var output struct {
+					Fields          []map[string]any `json:"fields"`
+					TotalFields     int              `json:"total_fields"`
+					SchemaTruncated bool             `json:"schema_truncated"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(result.Data), &output))
+				require.Len(t, output.Fields, min(test.fields, 200))
+				require.Equal(t, fields[:min(test.fields, 200)], output.Fields)
+				require.Equal(t, test.fields, output.TotalFields)
+				require.Equal(t, test.fields > 200, output.SchemaTruncated)
 			}
 		})
 	}

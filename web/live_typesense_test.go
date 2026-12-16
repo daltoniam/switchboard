@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +34,52 @@ func init() {
 			{Tool: "typesense_search_documents", Args: map[string]any{"collection": "books", "q": "Switchboard", "query_by": "title"}, Expect: []string{"book-1", "text_match", "found", "per_page"}, Absent: []string{"SECRET_SENTINEL", "highlights"}},
 		},
 	})
+}
+
+func TestLiveTypesenseAssertionsUseCallerT(t *testing.T) {
+	source, err := parser.ParseFile(token.NewFileSet(), "live_typesense_test.go", nil, parser.SkipObjectResolution)
+	require.NoError(t, err)
+	var helperFound bool
+	var calls int
+	ast.Inspect(source, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.AssignStmt:
+			if len(node.Lhs) != 1 || len(node.Rhs) != 1 {
+				break
+			}
+			name, ok := node.Lhs[0].(*ast.Ident)
+			if !ok || name.Name != "checked" {
+				break
+			}
+			helper, ok := node.Rhs[0].(*ast.FuncLit)
+			require.True(t, ok)
+			helperFound = true
+			parameter := helper.Type.Params.List[0]
+			require.Len(t, parameter.Names, 1)
+			require.Equal(t, "t", parameter.Names[0].Name)
+			pointer, ok := parameter.Type.(*ast.StarExpr)
+			require.True(t, ok)
+			typeName, ok := pointer.X.(*ast.SelectorExpr)
+			require.True(t, ok)
+			require.Equal(t, "T", typeName.Sel.Name)
+			packageName, ok := typeName.X.(*ast.Ident)
+			require.True(t, ok)
+			require.Equal(t, "testing", packageName.Name)
+		case *ast.CallExpr:
+			name, ok := node.Fun.(*ast.Ident)
+			if !ok || name.Name != "checked" {
+				break
+			}
+			calls++
+			require.NotEmpty(t, node.Args)
+			caller, ok := node.Args[0].(*ast.Ident)
+			require.True(t, ok)
+			require.Equal(t, "t", caller.Name)
+		}
+		return true
+	})
+	require.True(t, helperFound)
+	require.Positive(t, calls)
 }
 
 func liveTypesenseProvision(t *testing.T) liveProvision {
@@ -75,7 +124,7 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 		}
 		return nil
 	})
-	checked := func(method, path, key string, body any, want int) []byte {
+	checked := func(t *testing.T, method, path, key string, body any, want int) []byte {
 		t.Helper()
 		status, data, err := call(method, path, key, body)
 		require.NoError(t, err)
@@ -83,15 +132,15 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 		return data
 	}
 	for _, name := range []string{"books", "private"} {
-		checked(http.MethodPost, "/collections", bootstrap, map[string]any{
+		checked(t, http.MethodPost, "/collections", bootstrap, map[string]any{
 			"name": name, "default_sorting_field": "year", "metadata": map[string]any{"secret": "SECRET_SENTINEL"},
 			"fields": []map[string]any{{"name": "title", "type": "string"}, {"name": "year", "type": "int32"}},
 		}, http.StatusCreated)
-		checked(http.MethodPost, "/collections/"+name+"/documents", bootstrap, map[string]any{"id": "book-1", "title": "Switchboard keyword guide", "year": 2026, "secret": "SECRET_SENTINEL"}, http.StatusCreated)
+		checked(t, http.MethodPost, "/collections/"+name+"/documents", bootstrap, map[string]any{"id": "book-1", "title": "Switchboard keyword guide", "year": 2026, "secret": "SECRET_SENTINEL"}, http.StatusCreated)
 	}
 	createKey := func(actions []string, expiry int64) (string, int) {
 		t.Helper()
-		data := checked(http.MethodPost, "/keys", bootstrap, map[string]any{"description": "Switchboard disposable least-privilege acceptance", "actions": actions, "collections": []string{"books"}, "expires_at": expiry}, http.StatusCreated)
+		data := checked(t, http.MethodPost, "/keys", bootstrap, map[string]any{"description": "Switchboard disposable least-privilege acceptance", "actions": actions, "collections": []string{"books"}, "expires_at": expiry}, http.StatusCreated)
 		var key struct {
 			Value string `json:"value"`
 			ID    int    `json:"id"`
@@ -103,9 +152,9 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 	reader, _ := createKey([]string{"collections:list", "collections:get", "documents:search"}, time.Now().Add(time.Hour).Unix())
 	searchOnly, _ := createKey([]string{"documents:search"}, time.Now().Add(time.Hour).Unix())
 	for _, path := range []string{"/collections", "/collections/books"} {
-		checked(http.MethodGet, path, searchOnly, nil, http.StatusUnauthorized)
+		checked(t, http.MethodGet, path, searchOnly, nil, http.StatusUnauthorized)
 	}
-	checked(http.MethodGet, "/collections/books/documents/search?q=Switchboard&query_by=title", searchOnly, nil, http.StatusOK)
+	checked(t, http.MethodGet, "/collections/books/documents/search?q=Switchboard&query_by=title", searchOnly, nil, http.StatusOK)
 	for _, denial := range []struct {
 		name, method, path, key string
 		body                    any
@@ -124,20 +173,20 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 		{"keys create", http.MethodPost, "/keys", reader, map[string]any{"actions": []string{"*"}, "collections": []string{"*"}, "description": "denied"}},
 	} {
 		t.Run(denial.name, func(t *testing.T) {
-			checked(denial.method, denial.path, denial.key, denial.body, http.StatusUnauthorized)
+			checked(t, denial.method, denial.path, denial.key, denial.body, http.StatusUnauthorized)
 		})
 	}
-	checked(http.MethodGet, "/collections", reader, nil, http.StatusOK)
-	checked(http.MethodGet, "/collections/books", reader, nil, http.StatusOK)
-	checked(http.MethodGet, "/collections/books/documents/search?q=Switchboard&query_by=title", reader, nil, http.StatusOK)
-	checked(http.MethodGet, "/collections/books/documents/search?q=Switchboard&query_by=year", reader, nil, http.StatusBadRequest)
+	checked(t, http.MethodGet, "/collections", reader, nil, http.StatusOK)
+	checked(t, http.MethodGet, "/collections/books", reader, nil, http.StatusOK)
+	checked(t, http.MethodGet, "/collections/books/documents/search?q=Switchboard&query_by=title", reader, nil, http.StatusOK)
+	checked(t, http.MethodGet, "/collections/books/documents/search?q=Switchboard&query_by=year", reader, nil, http.StatusBadRequest)
 	revoked, keyID := createKey([]string{"collections:list", "collections:get", "documents:search"}, time.Now().Add(time.Hour).Unix())
-	checked(http.MethodDelete, fmt.Sprintf("/keys/%d", keyID), bootstrap, nil, http.StatusOK)
-	checked(http.MethodGet, "/collections", revoked, nil, http.StatusUnauthorized)
+	checked(t, http.MethodDelete, fmt.Sprintf("/keys/%d", keyID), bootstrap, nil, http.StatusOK)
+	checked(t, http.MethodGet, "/collections", revoked, nil, http.StatusUnauthorized)
 	expiry := time.Now().Add(2 * time.Second)
 	expiring, _ := createKey([]string{"collections:list"}, expiry.Unix())
 	time.Sleep(time.Until(expiry.Add(time.Second)))
-	checked(http.MethodGet, "/collections", expiring, nil, http.StatusUnauthorized)
+	checked(t, http.MethodGet, "/collections", expiring, nil, http.StatusUnauthorized)
 	target, err := url.Parse(base)
 	require.NoError(t, err)
 	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
