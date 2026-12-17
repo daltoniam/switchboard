@@ -94,6 +94,7 @@ test-browser: ## Build and run isolated Chromium tests in Docker
 
 test: test-web ## Run tests
 	go test ./...
+	scripts/live-shards-test.sh
 	bash scripts/compose-dev_test.sh
 	bash scripts/overload_crush_watchdog_test.sh
 	bash scripts/live-targets_test.sh
@@ -104,6 +105,7 @@ test: test-web ## Run tests
 
 test-race: test-web ## Run tests with race detector
 	go test -race -coverprofile=coverage.out ./...
+	scripts/live-shards-test.sh
 	bash scripts/compose-dev_test.sh
 	bash scripts/overload_crush_watchdog_test.sh
 	bash scripts/live-targets_test.sh

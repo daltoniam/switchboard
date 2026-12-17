@@ -1,9 +1,7 @@
 name: Live Integration
 
-# Runs each changed integration's live acceptance spec against the real
-# product in Docker: configured through the setup UI in Chromium, then every
-# tool called over MCP. The job is named live-integration so it can be a
-# required check; it succeeds without work when no spec is affected.
+# Build once and share the server, test binary and Playwright installer
+# across runners. Keep live-integration as the single required check.
 on:
   pull_request:
     branches: [main]
@@ -20,14 +18,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  live-integration:
-    name: live-integration
+  build:
+    name: Prepare live tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      shards: ${{ steps.targets.outputs.shards }}
+      bundle: ${{ steps.targets.outputs.bundle }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Test live sharding
+        run: scripts/live-shards-test.sh
 
       - name: Select integrations
         id: targets
@@ -39,46 +43,77 @@ jobs:
           fi
           targets="$(bash scripts/live-targets.sh "$BASE" HEAD)"
           echo "Live specs to run: ${targets:-none}"
-          {
-            echo "targets<<EOF"
-            echo "$targets"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          shards="$(scripts/live-shards.sh matrix <<<"$targets")"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "bundle=live-binaries-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v5
-        if: steps.targets.outputs.targets != ''
+        if: steps.targets.outputs.shards != '[]'
         with:
           go-version-file: go.mod
 
-      - name: Install Chromium and system dependencies
-        if: steps.targets.outputs.targets != ''
-        timeout-minutes: 10
-        run: make ui-install UI_INSTALL_ARGS=--with-deps
-
-      - name: Run live specs
-        if: steps.targets.outputs.targets != ''
-        env:
-          TARGETS: ${{ steps.targets.outputs.targets }}
+      - name: Build live tests
+        if: steps.targets.outputs.shards != '[]'
         run: |
           make build
-          status=0
-          for name in $TARGETS; do
-            echo "::group::live $name"
-            if make --assume-old=build test-live INTEGRATION="$name"; then
-              echo "live $name: passed" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "live $name: FAILED" >> "$GITHUB_STEP_SUMMARY"
-              status=1
-            fi
-            echo "::endgroup::"
-          done
-          exit "$status"
+          go test -c -o dist/live.test ./web
+          go build -o dist/playwright github.com/mxschmitt/playwright-go/cmd/playwright
+
+      - uses: actions/upload-artifact@v4
+        if: steps.targets.outputs.shards != '[]'
+        with:
+          name: ${{ steps.targets.outputs.bundle }}
+          path: |
+            dist/switchboard
+            dist/live.test
+            dist/playwright
+            scripts/live-shards.sh
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 7
+
+  specs:
+    name: Live specs ${{ strategy.job-index }}
+    needs: build
+    if: needs.build.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        targets: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.bundle }}
+
+      - name: Install Chromium and system dependencies
+        timeout-minutes: 10
+        run: |
+          chmod +x dist/switchboard dist/live.test dist/playwright scripts/live-shards.sh
+          dist/playwright install --with-deps chromium
+
+      - name: Run live specs
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: scripts/live-shards.sh run <<<"$TARGETS"
 
       - name: Upload masked live evidence
-        if: always() && steps.targets.outputs.targets != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: live-integration-${{ github.sha }}
+          name: live-integration-${{ github.sha }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: dist/live-artifacts/
           if-no-files-found: warn
           retention-days: 7
+
+  live-integration:
+    name: live-integration
+    needs: [build, specs]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all selected specs to pass
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.specs.result }}" = "${{ needs.build.outputs.shards == '[]' && 'skipped' || 'success' }}"
