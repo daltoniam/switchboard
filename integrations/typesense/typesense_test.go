@@ -210,7 +210,6 @@ func TestArgumentBoundary(t *testing.T) {
 		{"nested field", "typesense_search_documents", map[string]any{"query_by": "author.name"}},
 		{"join field", "typesense_search_documents", map[string]any{"query_by": "$authors(name)"}},
 		{"wildcard field", "typesense_search_documents", map[string]any{"query_by": "title*"}},
-		{"many fields", "typesense_search_documents", map[string]any{"query_by": "a,b,c,d,e,f"}},
 		{"zero page", "typesense_search_documents", map[string]any{"page": 0}},
 		{"large page", "typesense_search_documents", map[string]any{"page": 101}},
 		{"large page size", "typesense_search_documents", map[string]any{"per_page": 21}},
@@ -229,6 +228,48 @@ func TestArgumentBoundary(t *testing.T) {
 		})
 	}
 	require.Zero(t, requests.Load())
+}
+
+func TestQueryByFieldCountBoundary(t *testing.T) {
+	const permittedFields = "title,subtitle,author,summary,category,tags"
+	for _, test := range []struct {
+		name, fields string
+		wantError    bool
+	}{
+		{"title allowed", "title", false},
+		{"subtitle allowed", "subtitle", false},
+		{"author allowed", "author", false},
+		{"summary allowed", "summary", false},
+		{"category allowed", "category", false},
+		{"tags allowed", "tags", false},
+		{"five allowed fields", "title,subtitle,author,summary,category", false},
+		{"six allowed fields", permittedFields, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				require.Equal(t, "/collections/books/documents/search", r.URL.Path)
+				require.Equal(t, test.fields, r.URL.Query().Get("query_by"))
+				_, _ = io.WriteString(w, searchFixture)
+			})
+			fields := make(map[string]bool)
+			for _, field := range strings.Split(permittedFields, ",") {
+				fields[field] = true
+			}
+			adapter.state.schemas["books"] = keywordSchema{fields: fields, expires: time.Now().Add(time.Minute)}
+			args := map[string]any{"collection": "books", "q": "hello", "query_by": test.fields}
+			result := execute(t, adapter, "typesense_search_documents", args)
+			require.Equal(t, test.wantError, result.IsError, result.Data)
+			if test.wantError {
+				require.Contains(t, result.Data, "query_by requires 1..5 simple field identifiers")
+				require.Zero(t, requests.Load())
+			} else {
+				require.Equal(t, int32(1), requests.Load())
+				require.Contains(t, result.Data, `"document_id":"book-1"`)
+			}
+		})
+	}
 }
 
 func TestResponseBoundary(t *testing.T) {
