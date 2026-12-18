@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,7 +190,12 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 	checked(t, http.MethodGet, "/collections", expiring, nil, http.StatusUnauthorized)
 	target, err := url.Parse(base)
 	require.NoError(t, err)
-	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
+	var proxyRequests atomic.Uint64
+	reverseProxy := httputil.NewSingleHostReverseProxy(target)
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyRequests.Add(1)
+		reverseProxy.ServeHTTP(w, r)
+	}))
 	t.Cleanup(proxy.Close)
 	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxy.Certificate().Raw})
 	creds := map[string]string{"base_url": proxy.URL, "api_key": reader, "collections": "books", "ca_cert": strings.ReplaceAll(string(certificate), "\n", `\n`)}
@@ -214,15 +220,21 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 	}
 	for _, test := range []struct {
 		name string
+		tool mcp.ToolName
 		args map[string]any
+		want string
 	}{
-		{"non-string field", map[string]any{"collection": "books", "q": "Switchboard", "query_by": "year"}},
-		{"unapproved", map[string]any{"collection": "private", "q": "Switchboard", "query_by": "title"}},
+		{"non-string field", "typesense_search_documents", map[string]any{"collection": "books", "q": "Switchboard", "query_by": "year"}, "typesense: query_by must select indexed string fields from typesense_get_collection; vectors, objects and unknown fields are not allowed"},
+		{"unapproved get", "typesense_get_collection", map[string]any{"collection": "private"}, "typesense: collection must be an exact configured approved name"},
+		{"unapproved search", "typesense_search_documents", map[string]any{"collection": "private", "q": "Switchboard", "query_by": "title"}, "typesense: collection must be an exact configured approved name"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := adapter.Execute(t.Context(), mcp.ToolName("typesense_search_documents"), test.args)
+			before := proxyRequests.Load()
+			result, err := adapter.Execute(t.Context(), test.tool, test.args)
 			require.NoError(t, err)
 			require.True(t, result.IsError, result.Data)
+			require.Equal(t, before, proxyRequests.Load(), "local validation must not contact Typesense")
+			require.Equal(t, test.want, result.Data)
 		})
 	}
 	empty, err := adapter.Execute(t.Context(), "typesense_search_documents", map[string]any{"collection": "books", "q": "unfindablewordzzzz", "query_by": "title", "page": 1, "per_page": 1})

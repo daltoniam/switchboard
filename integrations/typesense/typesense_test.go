@@ -374,37 +374,47 @@ func TestRetryAfterGuidance(t *testing.T) {
 	for _, test := range []struct {
 		name, header string
 		seconds      int64
+		dateOffset   time.Duration
 	}{
-		{"numeric", "12", 12},
-		{"long numeric", "600", 600},
-		{"large numeric", "9223372036854775807", 9223372036854775807},
-		{"future date", time.Now().Add(10 * time.Minute).UTC().Format(http.TimeFormat), 600},
-		{"distant date", "Fri, 31 Dec 9999 23:59:59 GMT", 253402300799 - time.Now().Unix()},
-		{"past date", time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat), 0},
-		{"invalid", "SECRET_SENTINEL", 0},
-		{"negative", "-1", 0},
-		{"overflow", "18446744073709551616", 0},
-		{"missing", "", 0},
+		{name: "numeric", header: "12", seconds: 12},
+		{name: "long numeric", header: "600", seconds: 600},
+		{name: "large numeric", header: "9223372036854775807", seconds: 9223372036854775807},
+		{name: "future date", dateOffset: 10 * time.Minute},
+		{name: "distant date", header: "Fri, 31 Dec 9999 23:59:59 GMT"},
+		{name: "past date", dateOffset: -time.Minute},
+		{name: "invalid", header: "SECRET_SENTINEL"},
+		{name: "negative", header: "-1"},
+		{name: "overflow", header: "18446744073709551616"},
+		{name: "missing"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var requests atomic.Int32
+			headers := make(chan string, 1)
 			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
-				w.Header().Set("Retry-After", test.header)
+				header := test.header
+				if test.dateOffset != 0 {
+					header = time.Now().Add(test.dateOffset).UTC().Format(http.TimeFormat)
+				}
+				headers <- header
+				w.Header().Set("Retry-After", header)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = io.WriteString(w, `{"message":"SECRET_SENTINEL"}`)
 			})
+			started := time.Now().Unix()
 			result := execute(t, adapter, "typesense_list_collections", nil)
+			finished := time.Now().Unix()
 			require.True(t, result.IsError, result.Data)
+			require.Equal(t, int32(1), requests.Load())
 			var seconds int64
 			_, err := fmt.Sscanf(result.Data, "typesense: HTTP 429, rate limited; retry after %d seconds (no automatic retry)", &seconds)
 			require.NoError(t, err)
-			if strings.Contains(test.name, "date") && test.seconds > 0 {
-				require.InDelta(t, test.seconds, seconds, 5)
+			if date, err := http.ParseTime(<-headers); err == nil {
+				require.GreaterOrEqual(t, seconds, max(date.Unix()-finished, 0))
+				require.LessOrEqual(t, seconds, max(date.Unix()-started, 0))
 			} else {
 				require.Equal(t, test.seconds, seconds)
 			}
-			require.Equal(t, int32(1), requests.Load())
 			require.NotContains(t, result.Data, "SECRET_SENTINEL")
 		})
 	}
@@ -535,22 +545,57 @@ func TestKeywordOnlySchemaBoundary(t *testing.T) {
 }
 
 func TestConcurrentReconfiguration(t *testing.T) {
-	adapter, creds := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `[]`) })
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var first sync.Once
+	adapter, creds := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		first.Do(func() { close(started) })
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, `[]`)
+		case <-r.Context().Done():
+		}
+	})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	ctx, cancel := context.WithTimeout(t.Context(), operationTimeout)
+	defer cancel()
+	type outcome struct {
+		result *mcp.ToolResult
+		err    error
+	}
+	outcomes := make(chan outcome, 80)
 	var workers sync.WaitGroup
 	for range 8 {
 		workers.Go(func() {
 			for range 10 {
-				result, err := adapter.Execute(t.Context(), "typesense_list_collections", nil)
-				require.NoError(t, err)
-				require.NotNil(t, result)
+				result, err := adapter.Execute(ctx, "typesense_list_collections", nil)
+				outcomes <- outcome{result, err}
 			}
 		})
 	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("Execute never reached the upstream server")
+	}
+	require.Empty(t, outcomes)
 	for range 5 {
 		require.NoError(t, adapter.Close())
 		require.NoError(t, adapter.Configure(t.Context(), creds))
 	}
+	unblock()
 	workers.Wait()
+	close(outcomes)
+	var successful int
+	for outcome := range outcomes {
+		require.NoError(t, outcome.err)
+		require.NotNil(t, outcome.result)
+		if !outcome.result.IsError {
+			successful++
+		}
+	}
+	require.Positive(t, successful)
 }
 
 func TestFieldCompactionSpecs_NoOrphanSpecs(t *testing.T) {
