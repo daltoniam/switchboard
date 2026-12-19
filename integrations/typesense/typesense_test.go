@@ -396,7 +396,10 @@ func TestRetryAfterGuidance(t *testing.T) {
 				if test.dateOffset != 0 {
 					header = time.Now().Add(test.dateOffset).UTC().Format(http.TimeFormat)
 				}
-				headers <- header
+				select {
+				case headers <- header:
+				default:
+				}
 				w.Header().Set("Retry-After", header)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = io.WriteString(w, `{"message":"SECRET_SENTINEL"}`)
@@ -409,6 +412,10 @@ func TestRetryAfterGuidance(t *testing.T) {
 			var seconds int64
 			_, err := fmt.Sscanf(result.Data, "typesense: HTTP 429, rate limited; retry after %d seconds (no automatic retry)", &seconds)
 			require.NoError(t, err)
+			repeated := execute(t, adapter, "typesense_list_collections", nil)
+			require.True(t, repeated.IsError, repeated.Data)
+			require.Contains(t, repeated.Data, "HTTP 429, rate limited")
+			require.Equal(t, int32(2), requests.Load())
 			if date, err := http.ParseTime(<-headers); err == nil {
 				require.GreaterOrEqual(t, seconds, max(date.Unix()-finished, 0))
 				require.LessOrEqual(t, seconds, max(date.Unix()-started, 0))
