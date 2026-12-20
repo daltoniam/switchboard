@@ -225,6 +225,9 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 		want string
 	}{
 		{"non-string field", "typesense_search_documents", map[string]any{"collection": "books", "q": "Switchboard", "query_by": "year"}, "typesense: query_by must select indexed string fields from typesense_get_collection; vectors, objects and unknown fields are not allowed"},
+		{"query exclusion", "typesense_search_documents", map[string]any{"collection": "books", "q": "Switchboard -guide", "query_by": "title"}, "typesense: q must be nonblank literal keyword text up to 256 characters; hyphens, double quotes and asterisks are not supported"},
+		{"query phrase", "typesense_search_documents", map[string]any{"collection": "books", "q": `"Switchboard keyword"`, "query_by": "title"}, "typesense: q must be nonblank literal keyword text up to 256 characters; hyphens, double quotes and asterisks are not supported"},
+		{"query wildcard", "typesense_search_documents", map[string]any{"collection": "books", "q": "Switchboard *", "query_by": "title"}, "typesense: q must be nonblank literal keyword text up to 256 characters; hyphens, double quotes and asterisks are not supported"},
 		{"unapproved get", "typesense_get_collection", map[string]any{"collection": "private"}, "typesense: collection must be an exact configured approved name"},
 		{"unapproved search", "typesense_search_documents", map[string]any{"collection": "private", "q": "Switchboard", "query_by": "title"}, "typesense: collection must be an exact configured approved name"},
 	} {

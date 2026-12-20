@@ -230,6 +230,56 @@ func TestArgumentBoundary(t *testing.T) {
 	require.Zero(t, requests.Load())
 }
 
+func TestLiteralQueryBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name, query string
+		wantError   bool
+	}{
+		{"ordinary words", "apple banana", false},
+		{"Unicode words", "café 日本語", false},
+		{"maximum characters", strings.Repeat("界", 256), false},
+		{"apostrophe", "reader's guide", false},
+		{"URL parameter characters", "apple & query_by=other + banana", false},
+		{"exclusion", "apple -banana", true},
+		{"leading exclusion", "-banana", true},
+		{"Unicode space exclusion", "apple\u00a0-banana", true},
+		{"hyphenated text", "apple-banana", true},
+		{"phrase", `"apple banana"`, true},
+		{"embedded phrase", `apple "banana pear"`, true},
+		{"unmatched quote", `apple "banana`, true},
+		{"wildcard", "*", true},
+		{"mixed wildcard", "apple *", true},
+		{"attached wildcard", "apple*", true},
+		{"escaped exclusion", `apple \-banana`, true},
+		{"escaped phrase", `\"apple banana\"`, true},
+		{"blank", "  ", true},
+		{"too many characters", strings.Repeat("界", 257), true},
+		{"control character", "apple\nbanana", true},
+		{"invalid UTF-8", "apple\xff", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				require.Equal(t, "/collections/books/documents/search", r.URL.Path)
+				require.Equal(t, test.query, r.URL.Query().Get("q"))
+				require.Equal(t, "title", r.URL.Query().Get("query_by"))
+				require.Len(t, r.URL.Query(), 8)
+				_, _ = io.WriteString(w, searchFixture)
+			})
+			result := execute(t, adapter, "typesense_search_documents", map[string]any{"collection": "books", "q": test.query, "query_by": "title"})
+			require.Equal(t, test.wantError, result.IsError, result.Data)
+			if test.wantError {
+				require.Contains(t, result.Data, "literal keyword text")
+				require.Zero(t, requests.Load(), "invalid queries must not contact Typesense")
+			} else {
+				require.Equal(t, int32(1), requests.Load())
+				require.Contains(t, result.Data, `"document_id":"book-1"`)
+			}
+		})
+	}
+}
+
 func TestQueryByFieldCountBoundary(t *testing.T) {
 	const permittedFields = "title,subtitle,author,summary,category,tags"
 	for _, test := range []struct {
