@@ -493,14 +493,57 @@ func TestBoundsAndTLS(t *testing.T) {
 		require.NoError(t, adapter.Configure(t.Context(), creds))
 		require.False(t, adapter.Healthy(t.Context()))
 	})
-	t.Run("deadline", func(t *testing.T) {
-		adapter, _ := fixture(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-		defer cancel()
-		result, err := adapter.Execute(ctx, "typesense_list_collections", nil)
-		require.NoError(t, err)
-		require.True(t, result.IsError)
-		require.Contains(t, result.Data, "request failed")
+	t.Run("caller cancellation", func(t *testing.T) {
+		started := make(chan struct{}, 1)
+		release := make(chan struct{})
+		adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+			started <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+				_, _ = io.WriteString(w, `[]`)
+			}
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		type outcome struct {
+			result *mcp.ToolResult
+			err    error
+		}
+		outcomes := make(chan outcome, 1)
+		done := make(chan struct{})
+		t.Cleanup(func() {
+			cancel()
+			close(release)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Error("Execute did not finish after releasing the upstream handler")
+			}
+		})
+		go func() {
+			defer close(done)
+			result, err := adapter.Execute(ctx, "typesense_list_collections", nil)
+			outcomes <- outcome{result, err}
+		}()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Execute never reached the upstream server")
+		}
+		require.NoError(t, ctx.Err())
+		require.Empty(t, outcomes)
+		guard := time.NewTimer(2 * time.Second)
+		defer guard.Stop()
+		cancel()
+		select {
+		case outcome := <-outcomes:
+			require.NoError(t, outcome.err)
+			require.NotNil(t, outcome.result)
+			require.True(t, outcome.result.IsError)
+			require.Contains(t, outcome.result.Data, "request failed")
+		case <-guard.C:
+			t.Fatal("Execute ignored caller cancellation and waited for the adapter timeout")
+		}
 	})
 }
 
