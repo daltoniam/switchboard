@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	mcp "github.com/daltoniam/switchboard"
@@ -81,6 +82,45 @@ func TestLiveTypesenseAssertionsUseCallerT(t *testing.T) {
 	})
 	require.True(t, helperFound)
 	require.Positive(t, calls)
+}
+
+func TestLiveTypesenseKeyExpiry(t *testing.T) {
+	const requestTimeout = 10 * time.Second
+	for _, delay := range []time.Duration{0, 5 * time.Second, 9 * time.Second} {
+		t.Run(delay.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(750 * time.Millisecond)
+				var expiry time.Time
+				var statuses []int
+				liveTypesenseCheckKeyExpiry(t, requestTimeout, func(expiresAt int64) string {
+					expiry = time.Unix(expiresAt, 0)
+					require.Greater(t, time.Until(expiry), 2*requestTimeout, "allow both issuance and initial verification to finish")
+					time.Sleep(delay)
+					require.True(t, time.Now().Before(expiry), "key must not expire during issuance")
+					return "expiring-key"
+				}, func(key string, want int) {
+					require.Equal(t, "expiring-key", key)
+					time.Sleep(delay)
+					status := http.StatusOK
+					if !time.Now().Before(expiry) {
+						status = http.StatusUnauthorized
+					}
+					require.Equal(t, want, status)
+					statuses = append(statuses, status)
+				})
+				require.Equal(t, []int{http.StatusOK, http.StatusUnauthorized}, statuses)
+			})
+		})
+	}
+}
+
+func liveTypesenseCheckKeyExpiry(t *testing.T, requestTimeout time.Duration, createKey func(int64) string, checkKey func(string, int)) {
+	t.Helper()
+	expiry := time.Unix(time.Now().Add(3*requestTimeout).Unix(), 0)
+	expiring := createKey(expiry.Unix())
+	checkKey(expiring, http.StatusOK)
+	time.Sleep(time.Until(expiry.Add(time.Second)))
+	checkKey(expiring, http.StatusUnauthorized)
 }
 
 func liveTypesenseProvision(t *testing.T) liveProvision {
@@ -184,10 +224,12 @@ func liveTypesenseProvision(t *testing.T) liveProvision {
 	revoked, keyID := createKey([]string{"collections:list", "collections:get", "documents:search"}, time.Now().Add(time.Hour).Unix())
 	checked(t, http.MethodDelete, fmt.Sprintf("/keys/%d", keyID), bootstrap, nil, http.StatusOK)
 	checked(t, http.MethodGet, "/collections", revoked, nil, http.StatusUnauthorized)
-	expiry := time.Now().Add(2 * time.Second)
-	expiring, _ := createKey([]string{"collections:list"}, expiry.Unix())
-	time.Sleep(time.Until(expiry.Add(time.Second)))
-	checked(t, http.MethodGet, "/collections", expiring, nil, http.StatusUnauthorized)
+	liveTypesenseCheckKeyExpiry(t, client.Timeout, func(expiry int64) string {
+		expiring, _ := createKey([]string{"collections:list"}, expiry)
+		return expiring
+	}, func(key string, want int) {
+		checked(t, http.MethodGet, "/collections", key, nil, want)
+	})
 	target, err := url.Parse(base)
 	require.NoError(t, err)
 	var proxyRequests atomic.Uint64
