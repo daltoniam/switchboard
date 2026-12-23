@@ -148,6 +148,11 @@ func TestReadProjection(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, string(compacted), test.expected)
 			require.NotContains(t, string(compacted), "SECRET_SENTINEL")
+			if test.tool == "typesense_list_collections" {
+				var output map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(compacted, &output))
+				require.JSONEq(t, `[{"name":"books","num_documents":2}]`, string(output["collections"]))
+			}
 			if test.tool == "typesense_search_documents" {
 				require.Contains(t, result.Data, `"search_cutoff":true`)
 				require.NotContains(t, result.Data, `"document_id":""`)
@@ -591,12 +596,12 @@ func TestSchemaTruncationAndOutputCap(t *testing.T) {
 
 func TestCompactionPreservesEmptyResults(t *testing.T) {
 	for _, test := range []struct {
-		tool           mcp.ToolName
-		body, expected string
+		tool                  mcp.ToolName
+		body, expected, array string
 	}{
-		{"typesense_list_collections", `[]`, `"next_offset":-1`},
-		{"typesense_search_documents", `{"found":0,"page":1,"hits":[]}`, `"hits":[]`},
-		{"typesense_get_collection", `{"name":"books","num_documents":0,"fields":[]}`, `"fields":[]`},
+		{"typesense_list_collections", `[]`, `"next_offset":-1`, "collections"},
+		{"typesense_search_documents", `{"found":0,"page":1,"hits":[]}`, `"hits":[]`, "hits"},
+		{"typesense_get_collection", `{"name":"books","num_documents":0,"fields":[]}`, `"fields":[]`, "fields"},
 	} {
 		t.Run(string(test.tool), func(t *testing.T) {
 			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, test.body) })
@@ -607,6 +612,10 @@ func TestCompactionPreservesEmptyResults(t *testing.T) {
 			compacted, err := mcp.CompactJSON([]byte(result.Data), fields)
 			require.NoError(t, err)
 			require.Contains(t, string(compacted), test.expected)
+			var output map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(compacted, &output))
+			require.Contains(t, output, test.array)
+			require.JSONEq(t, `[]`, string(output[test.array]))
 		})
 	}
 }
