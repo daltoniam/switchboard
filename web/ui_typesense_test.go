@@ -80,6 +80,11 @@ func TestUITypesense(t *testing.T) {
 		case "/collections/books":
 			_, _ = io.WriteString(w, collection)
 		case "/collections/books/documents/search":
+			query := r.URL.Query()
+			if query.Get("q") != "switchboard" || query.Get("query_by") != "title" {
+				http.Error(w, "unexpected search arguments", http.StatusBadRequest)
+				return
+			}
 			_, _ = io.WriteString(w, `{"found":1,"page":1,"search_time_ms":1,"search_cutoff":false,"hits":[{"document":{"id":"book-1","title":"SECRET_SENTINEL"},"text_match":123,"highlights":[{"snippet":"SECRET_SENTINEL"}]}]}`)
 		default:
 			http.NotFound(w, r)

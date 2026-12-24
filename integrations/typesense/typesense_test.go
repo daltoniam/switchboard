@@ -367,17 +367,18 @@ func anyForTool(tool mcp.ToolName) map[string]any {
 }
 
 func TestHTTPFailures(t *testing.T) {
-	for _, status := range []int{204, 400, 401, 403, 404, 429, 500} {
+	for _, status := range []int{204, 400, 401, 403, 404, 422, 429, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var requests atomic.Int32
 			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
 				w.Header().Set("Retry-After", "12")
 				w.WriteHeader(status)
-				_, _ = io.WriteString(w, `{"message":"SECRET_SENTINEL"}`)
+				_, _ = io.WriteString(w, `[{"name":"books","num_documents":2,"metadata":"SECRET_SENTINEL"}]`)
 			})
 			result := execute(t, adapter, "typesense_list_collections", nil)
-			require.True(t, result.IsError)
+			require.True(t, result.IsError, result.Data)
+			require.Contains(t, result.Data, fmt.Sprintf("typesense: HTTP %d,", status))
 			require.NotContains(t, result.Data, "SECRET_SENTINEL")
 			require.Equal(t, int32(1), requests.Load())
 			if status == 429 {
