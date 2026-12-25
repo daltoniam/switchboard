@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	mcp "github.com/daltoniam/switchboard"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,10 +29,10 @@ const searchFixture = `{"found":2,"page":1,"search_time_ms":3,"search_cutoff":tr
 func fixture(t *testing.T, handler http.HandlerFunc) (*typesense, mcp.Credentials) {
 	t.Helper()
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodGet, r.Method)
-		require.Equal(t, "fixture-key", r.Header.Get("X-TYPESENSE-API-KEY"))
-		require.Equal(t, "application/json", r.Header.Get("Accept"))
-		require.Empty(t, r.Header.Get("Authorization"))
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "fixture-key", r.Header.Get("X-TYPESENSE-API-KEY"))
+		assert.Equal(t, "application/json", r.Header.Get("Accept"))
+		assert.Empty(t, r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		handler(w, r)
 	}))
@@ -48,6 +52,47 @@ func execute(t *testing.T, adapter mcp.Integration, name mcp.ToolName, args map[
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	return result
+}
+
+func TestHTTPHandlersUseNonfatalAssertions(t *testing.T) {
+	positions := token.NewFileSet()
+	source, err := parser.ParseFile(positions, "typesense_test.go", nil, parser.SkipObjectResolution)
+	require.NoError(t, err)
+	var violations []string
+	ast.Inspect(source, func(node ast.Node) bool {
+		handler, ok := node.(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+		for _, parameter := range handler.Type.Params.List {
+			name, ok := parameter.Type.(*ast.SelectorExpr)
+			if !ok || name.Sel.Name != "ResponseWriter" {
+				continue
+			}
+			pkg, ok := name.X.(*ast.Ident)
+			if !ok || pkg.Name != "http" {
+				continue
+			}
+			ast.Inspect(handler.Body, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				selector, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				receiver, ok := selector.X.(*ast.Ident)
+				if ok && (receiver.Name == "require" || receiver.Name == "t" && (selector.Sel.Name == "Fatal" || selector.Sel.Name == "Fatalf" || selector.Sel.Name == "FailNow")) {
+					violations = append(violations, positions.Position(call.Pos()).String())
+				}
+				return true
+			})
+			break
+		}
+		return true
+	})
+	require.Empty(t, violations, "HTTP handler goroutines must use nonfatal assertions")
 }
 
 func TestConfigure(t *testing.T) {
@@ -91,8 +136,8 @@ func TestLifecycle(t *testing.T) {
 	require.NoError(t, adapter.Close())
 	require.NoError(t, adapter.Close())
 	configured, creds := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/collections", r.URL.Path)
-		require.Equal(t, "1", r.URL.Query().Get("limit"))
+		assert.Equal(t, "/collections", r.URL.Path)
+		assert.Equal(t, "1", r.URL.Query().Get("limit"))
 		_, _ = io.WriteString(w, `[]`)
 	})
 	require.True(t, configured.Healthy(t.Context()))
@@ -133,8 +178,8 @@ func TestReadProjection(t *testing.T) {
 	} {
 		t.Run(string(test.tool), func(t *testing.T) {
 			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, test.path, r.URL.Path)
-				require.Equal(t, test.query, r.URL.RawQuery)
+				assert.Equal(t, test.path, r.URL.Path)
+				assert.Equal(t, test.query, r.URL.RawQuery)
 				_, _ = io.WriteString(w, test.body)
 			})
 			result := execute(t, adapter, test.tool, test.args)
@@ -177,7 +222,7 @@ func TestPagination(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, fmt.Sprint(test.offset), r.URL.Query().Get("offset"))
+				assert.Equal(t, fmt.Sprint(test.offset), r.URL.Query().Get("offset"))
 				_, _ = io.WriteString(w, test.body)
 			})
 			result := execute(t, adapter, "typesense_list_collections", map[string]any{"offset": test.offset, "limit": test.limit})
@@ -266,10 +311,10 @@ func TestLiteralQueryBoundary(t *testing.T) {
 			var requests atomic.Int32
 			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
-				require.Equal(t, "/collections/books/documents/search", r.URL.Path)
-				require.Equal(t, test.query, r.URL.Query().Get("q"))
-				require.Equal(t, "title", r.URL.Query().Get("query_by"))
-				require.Len(t, r.URL.Query(), 8)
+				assert.Equal(t, "/collections/books/documents/search", r.URL.Path)
+				assert.Equal(t, test.query, r.URL.Query().Get("q"))
+				assert.Equal(t, "title", r.URL.Query().Get("query_by"))
+				assert.Len(t, r.URL.Query(), 8)
 				_, _ = io.WriteString(w, searchFixture)
 			})
 			result := execute(t, adapter, "typesense_search_documents", map[string]any{"collection": "books", "q": test.query, "query_by": "title"})
@@ -304,8 +349,8 @@ func TestQueryByFieldCountBoundary(t *testing.T) {
 			var requests atomic.Int32
 			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
-				require.Equal(t, "/collections/books/documents/search", r.URL.Path)
-				require.Equal(t, test.fields, r.URL.Query().Get("query_by"))
+				assert.Equal(t, "/collections/books/documents/search", r.URL.Path)
+				assert.Equal(t, test.fields, r.URL.Query().Get("query_by"))
 				_, _ = io.WriteString(w, searchFixture)
 			})
 			fields := make(map[string]bool)
@@ -396,7 +441,7 @@ func TestRedirectPolicy(t *testing.T) {
 					var sourceRequests, destinationRequests atomic.Int32
 					destination := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						destinationRequests.Add(1)
-						require.Equal(t, "fixture-key", r.Header.Get("X-TYPESENSE-API-KEY"))
+						assert.Equal(t, "fixture-key", r.Header.Get("X-TYPESENSE-API-KEY"))
 						_, _ = io.WriteString(w, `[]`)
 					}))
 					t.Cleanup(destination.Close)
@@ -489,7 +534,7 @@ func TestBoundsAndTLS(t *testing.T) {
 			w.Header().Set("Content-Encoding", "gzip")
 			writer := gzip.NewWriter(w)
 			_, _ = io.WriteString(writer, `[{"name":"books","num_documents":1,"secret":"`+strings.Repeat("x", 2<<20)+`"}]`)
-			require.NoError(t, writer.Close())
+			assert.NoError(t, writer.Close())
 		})
 		require.Contains(t, execute(t, adapter, "typesense_list_collections", nil).Data, "too large")
 	})
@@ -502,13 +547,10 @@ func TestBoundsAndTLS(t *testing.T) {
 	t.Run("caller cancellation", func(t *testing.T) {
 		started := make(chan struct{}, 1)
 		release := make(chan struct{})
-		adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
 			started <- struct{}{}
-			select {
-			case <-r.Context().Done():
-			case <-release:
-				_, _ = io.WriteString(w, `[]`)
-			}
+			<-release
+			_, _ = io.WriteString(w, `[]`)
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		type outcome struct {
