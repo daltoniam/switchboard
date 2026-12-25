@@ -26,7 +26,7 @@ const brandedLogos = {
   linear: 'linear', microsoft365: 'microsoft-office', notion: 'notion',
   ollama: ollamaLogo,
   postgres: 'postgresql', posthog: 'posthog', salesforce: 'salesforce', sentry: 'sentry',
-  slack: 'slack', stripe: 'stripe', suno: 'suno',
+  slack: 'slack', stripe: 'stripe', suno: 'suno', typesense: 'typesense',
   vercel: vercelLogo,
   x: xLogo,
 };

@@ -1,0 +1,8 @@
+version: 1
+tools:
+  typesense_list_collections:
+    spec: ["collections[].name", "collections[].num_documents", offset, limit, scanned_this_page, returned, next_offset, continuation_possible, offset_limit_reached]
+  typesense_get_collection:
+    spec: [name, num_documents, default_sorting_field, "fields[].name", "fields[].type", "fields[].facet", "fields[].sort", "fields[].optional", "fields[].index", total_fields, schema_truncated]
+  typesense_search_documents:
+    spec: [found, page, per_page, search_time_ms, search_cutoff, "hits[].document_id", "hits[].text_match"]
