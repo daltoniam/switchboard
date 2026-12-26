@@ -223,6 +223,7 @@ func TestPagination(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, fmt.Sprint(test.offset), r.URL.Query().Get("offset"))
+				assert.Equal(t, fmt.Sprint(test.limit), r.URL.Query().Get("limit"))
 				_, _ = io.WriteString(w, test.body)
 			})
 			result := execute(t, adapter, "typesense_list_collections", map[string]any{"offset": test.offset, "limit": test.limit})
