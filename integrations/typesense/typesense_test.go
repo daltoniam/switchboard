@@ -238,7 +238,7 @@ func TestPagination(t *testing.T) {
 
 func TestArgumentBoundary(t *testing.T) {
 	var requests atomic.Int32
-	adapter, _ := fixture(t, func(http.ResponseWriter, *http.Request) { requests.Add(1) })
+	adapter, creds := fixture(t, func(http.ResponseWriter, *http.Request) { requests.Add(1) })
 	for _, test := range []struct {
 		name string
 		tool mcp.ToolName
@@ -265,7 +265,7 @@ func TestArgumentBoundary(t *testing.T) {
 		{"large page", "typesense_search_documents", map[string]any{"page": 101}},
 		{"large page size", "typesense_search_documents", map[string]any{"per_page": 21}},
 		{"filter injection", "typesense_search_documents", map[string]any{"filter_by": "$authors(name:*)"}},
-		{"URL injection", "typesense_search_documents", map[string]any{"base_url": "https://evil.invalid"}},
+		{"URL injection", "typesense_search_documents", map[string]any{"base_url": creds["base_url"]}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args := map[string]any{}
@@ -275,7 +275,11 @@ func TestArgumentBoundary(t *testing.T) {
 			for key, value := range test.args {
 				args[key] = value
 			}
-			require.True(t, execute(t, adapter, test.tool, args).IsError)
+			result := execute(t, adapter, test.tool, args)
+			require.True(t, result.IsError)
+			if test.name == "URL injection" {
+				require.Equal(t, "typesense: unsupported or null argument", result.Data)
+			}
 		})
 	}
 	require.Zero(t, requests.Load())
@@ -606,7 +610,7 @@ func TestSchemaTruncationAndOutputCap(t *testing.T) {
 		{"below schema limit", 199, "title", false},
 		{"at schema limit", 200, "title", false},
 		{"bounded schema", 201, "title", false},
-		{"output budget", 200, strings.Repeat("x", 512), true},
+		{"invalid field length", 200, strings.Repeat("x", 513), true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fields := make([]map[string]any, test.fields)
@@ -633,6 +637,125 @@ func TestSchemaTruncationAndOutputCap(t *testing.T) {
 				require.Equal(t, fields[:min(test.fields, 200)], output.Fields)
 				require.Equal(t, test.fields, output.TotalFields)
 				require.Equal(t, test.fields > 200, output.SchemaTruncated)
+			}
+		})
+	}
+}
+
+func TestSchemaEncodedByteBudget(t *testing.T) {
+	for _, test := range []struct {
+		name, prefix, fieldType, sortingField string
+		fields                                int
+	}{
+		{"empty schema", "title", "string", "", 0},
+		{"small schema", "title", "string", "", 2},
+		{"permitted identifiers", strings.Repeat("x", 124), "string", "year", 200},
+		{"long Unicode names", strings.Repeat("界", 508), "string", strings.Repeat("界", 512), 201},
+		{"JSON escaped names", strings.Repeat("<", 508), "string", strings.Repeat("&", 512), 200},
+		{"JSON quoted names", strings.Repeat(`"\`, 254), "string", "year", 200},
+		{"JSON line separators", strings.Repeat("\u2028\u2029", 254), "string", "year", 200},
+		{"JSON escaped types", "title", strings.Repeat(">", 512), "year", 200},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fields := make([]schemaField, test.fields)
+			indexed := true
+			for index := range fields {
+				fields[index] = schemaField{Name: fmt.Sprintf("%s_%03d", test.prefix, index), Type: test.fieldType, Index: &indexed, Facet: &indexed}
+				if index%2 == 0 {
+					fields[index].Facet = new(bool)
+				}
+				if index%3 == 0 {
+					fields[index].Facet = nil
+				}
+			}
+			count := int64(2)
+			schema := collectionSchema{Name: "books", NumDocuments: &count, DefaultSortingField: &test.sortingField, Fields: fields, TotalFields: test.fields}
+			body, err := json.Marshal(schema)
+			require.NoError(t, err)
+			var requests atomic.Int32
+			adapter, _ := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				assert.Equal(t, "/collections/books", r.URL.Path)
+				_, _ = w.Write(body)
+			})
+			result := execute(t, adapter, "typesense_get_collection", map[string]any{"collection": "books"})
+			require.False(t, result.IsError, result.Data)
+			require.Equal(t, int32(1), requests.Load())
+			require.LessOrEqual(t, len(result.Data), outputLimit)
+			var output collectionSchema
+			require.NoError(t, json.Unmarshal([]byte(result.Data), &output))
+			retained := len(output.Fields)
+			require.LessOrEqual(t, retained, min(test.fields, 200))
+			require.Equal(t, fields[:retained], output.Fields)
+			require.Equal(t, test.fields, output.TotalFields)
+			require.Equal(t, retained < test.fields, output.SchemaTruncated)
+			require.Equal(t, schema.Name, output.Name)
+			require.Equal(t, schema.NumDocuments, output.NumDocuments)
+			require.Equal(t, schema.DefaultSortingField, output.DefaultSortingField)
+			if retained < min(test.fields, 200) {
+				next := output
+				next.Fields = fields[:retained+1]
+				next.SchemaTruncated = retained+1 < test.fields
+				encoded, err := json.Marshal(next)
+				require.NoError(t, err)
+				require.Greater(t, len(encoded), outputLimit, "retain every complete field that fits")
+			} else {
+				require.Len(t, output.Fields, min(test.fields, 200))
+			}
+			spec, ok := adapter.CompactSpec("typesense_get_collection")
+			require.True(t, ok)
+			compacted, err := mcp.CompactJSON([]byte(result.Data), spec)
+			require.NoError(t, err)
+			var compactedSchema collectionSchema
+			require.NoError(t, json.Unmarshal(compacted, &compactedSchema))
+			require.Equal(t, output.Fields, compactedSchema.Fields)
+			require.Equal(t, output.TotalFields, compactedSchema.TotalFields)
+			require.Equal(t, output.SchemaTruncated, compactedSchema.SchemaTruncated)
+			for index, field := range fields {
+				if !fieldName.MatchString(field.Name) || field.Type != "string" {
+					continue
+				}
+				require.Equal(t, index < retained, adapter.state.schemas["books"].fields[field.Name], "approve only emitted fields")
+			}
+		})
+	}
+}
+
+func TestSchemaExactOutputBoundary(t *testing.T) {
+	for _, target := range []int{outputLimit - 1, outputLimit, outputLimit + 1} {
+		t.Run(fmt.Sprint(target), func(t *testing.T) {
+			count := int64(2)
+			schema := collectionSchema{Name: "books", NumDocuments: &count, Fields: make([]schemaField, 200), TotalFields: 200}
+			for index := range schema.Fields {
+				schema.Fields[index] = schemaField{Name: fmt.Sprintf("title_%03d", index), Type: "string"}
+			}
+			initial, err := json.Marshal(schema)
+			require.NoError(t, err)
+			remaining := target - len(initial)
+			require.Positive(t, remaining)
+			for index := range schema.Fields {
+				padding := min(remaining, 512-len(schema.Fields[index].Type))
+				schema.Fields[index].Type += strings.Repeat("x", padding)
+				remaining -= padding
+			}
+			require.Zero(t, remaining)
+			body, err := json.Marshal(schema)
+			require.NoError(t, err)
+			require.Len(t, body, target)
+			adapter, _ := fixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+			result := execute(t, adapter, "typesense_get_collection", map[string]any{"collection": "books"})
+			require.False(t, result.IsError, result.Data)
+			require.LessOrEqual(t, len(result.Data), outputLimit)
+			var output collectionSchema
+			require.NoError(t, json.Unmarshal([]byte(result.Data), &output))
+			require.Equal(t, 200, output.TotalFields)
+			require.Equal(t, target > outputLimit, output.SchemaTruncated)
+			if target <= outputLimit {
+				require.Len(t, result.Data, target)
+				require.Equal(t, schema.Fields, output.Fields)
+			} else {
+				require.Len(t, output.Fields, 199)
+				require.Equal(t, schema.Fields[:199], output.Fields)
 			}
 		})
 	}

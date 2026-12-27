@@ -31,7 +31,7 @@ The local allowlist and projected output do not constrain a stolen key. The same
 
 1. Discover an approved name with `typesense_list_collections`.
 2. Call `typesense_get_collection` for that name.
-3. Within **60 seconds**, call `typesense_search_documents` with 1..5 simple indexed `string` or `string[]` field names from that schema. Repeat schema discovery after expiry, reconfiguration or restart. Only fields in the returned first 200 schema entries are approved.
+3. Within **60 seconds**, call `typesense_search_documents` with 1..5 simple indexed `string` or `string[]` field names from that schema. Repeat schema discovery after expiry, reconfiguration or restart. Only fields in the returned schema prefix are approved (at most 200 entries, further limited by the encoded response budget).
 
 Schema approval is necessary because Typesense can automatically invoke an embedding model when an embedding field appears in `query_by`, even without `vector_query`. Unknown, object, nested, unindexed and vector fields are refused locally. Schema discovery and each search remain separate, single-page requests; no hidden schema fetch or fanout occurs. Operators must keep schema types stable during the short diagnostic window; local approval is not an atomic upstream schema lock.
 
@@ -41,7 +41,7 @@ Queries must be nonblank and at most 256 Unicode characters. Native Typesense qu
 
 Collection listing always sends a positive `limit` (default 20, maximum 50), `offset` (0..10000) and `exclude_fields=fields`. It filters one upstream page locally. `scanned_this_page` is the unfiltered page size and `returned` is the approved count. A full upstream page sets `continuation_possible=true`; follow a nonnegative `next_offset` as a possible continuation, not a guaranteed total. **`next_offset=-1`** means no supported continuation. `offset_limit_reached=true` distinguishes the local ceiling from a short terminal page. Empty approved pages may still have a next offset. The sentinel survives compaction, unlike a null scalar.
 
-Schema responses include name, document count, optional default sorting field and field name/type/facet/sort/optional/index. False values remain false; absent/null flags remain null in raw output and may be omitted by normal compaction. At most 200 fields are returned with `total_fields` and `schema_truncated`. No metadata, reference destinations, embedding/provider settings or unknown future attributes are retained.
+Schema responses include name, document count, optional default sorting field and field name/type/facet/sort/optional/index. False values remain false; absent/null flags remain null in raw output and may be omitted by normal compaction. The longest complete field prefix that fits both 200 fields and the 40 KiB encoded response budget is returned. `total_fields` preserves the upstream count, and `schema_truncated=true` signals omission due to either limit; truncation never shortens a field's text. No metadata, reference destinations, embedding/provider settings or unknown future attributes are retained.
 
 Search uses page 1..100 and per-page 1..20 (default 10). Results preserve found count, page, requested page size and optional timing/cutoff. Missing IDs or scores are not invented; scores retain their integer precision in adapter JSON. Empty arrays remain explicit in compacted output. IDs and schema text are untrusted data, never URLs to follow.
 
