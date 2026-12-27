@@ -350,6 +350,10 @@ Environment variables override credential values but do not change the durable e
 | Wazuh | `username` | `WAZUH_USERNAME` (required dedicated scoped agent reader) |
 | Wazuh | `password` | `WAZUH_PASSWORD` (required reader password) |
 | Wazuh | `ca_cert` | `WAZUH_CA_CERT` (optional PEM CA certificate) |
+| [Typesense](docs/typesense.md) | `base_url` | `TYPESENSE_BASE_URL` (required trusted HTTPS origin) |
+| Typesense | `api_key` | `TYPESENSE_API_KEY` (dedicated expiring collection-list/schema/search key) |
+| Typesense | `collections` | `TYPESENSE_COLLECTIONS` (required comma-separated literal collection allowlist) |
+| Typesense | `ca_cert` | `TYPESENSE_CA_CERT` (optional PEM CA certificate; verified TLS) |
 | [Nexus Repository](docs/nexus.md) | `base_url` | `NEXUS_BASE_URL` (required HTTPS installation URL) |
 | Nexus Repository | `username` | `NEXUS_USERNAME` (required dedicated reader) |
 | Nexus Repository | `password` | `NEXUS_PASSWORD` (required Basic password or authorized Pro user-token secret) |

@@ -21,6 +21,12 @@ const (
 // When an env var is set, it overrides the corresponding JSON config value.
 // These use standard/conventional env var names where they exist.
 var envMapping = map[string]map[string]string{
+	"typesense": {
+		"base_url":    "TYPESENSE_BASE_URL",
+		"api_key":     "TYPESENSE_API_KEY",
+		"collections": "TYPESENSE_COLLECTIONS",
+		"ca_cert":     "TYPESENSE_CA_CERT",
+	},
 	"redmine": {
 		"base_url":   "REDMINE_BASE_URL",
 		"api_key":    "REDMINE_API_KEY",
@@ -543,6 +549,10 @@ func defaultConfig() *mcp.Config {
 			"wazuh": {
 				Enabled:     false,
 				Credentials: mcp.Credentials{"base_url": "", "username": "", "password": "", "ca_cert": ""},
+			},
+			"typesense": {
+				Enabled:     false,
+				Credentials: mcp.Credentials{"base_url": "", "api_key": "", "collections": "", "ca_cert": ""},
 			},
 			"nexus": {
 				Enabled:     false,

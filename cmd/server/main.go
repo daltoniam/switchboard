@@ -117,6 +117,7 @@ import (
 	"github.com/daltoniam/switchboard/integrations/suno"
 	switchboardInt "github.com/daltoniam/switchboard/integrations/switchboard"
 	"github.com/daltoniam/switchboard/integrations/tailscale"
+	"github.com/daltoniam/switchboard/integrations/typesense"
 	"github.com/daltoniam/switchboard/integrations/vercel"
 	"github.com/daltoniam/switchboard/integrations/wazuh"
 	webfetchInt "github.com/daltoniam/switchboard/integrations/webfetch"
@@ -374,6 +375,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		argoworkflows.New(),
 		semaphoreui.New(),
 		nexus.New(),
+		typesense.New(),
 		snipeit.New(),
 		wazuh.New(),
 		gatus.New(),
