@@ -417,10 +417,10 @@ func getCollection(ctx context.Context, client *apiClient, args map[string]any) 
 func jsonStringBytes(value string) int {
 	size := 2
 	for _, character := range value {
-		switch {
-		case character == '"' || character == '\\':
+		switch character {
+		case '"', '\\':
 			size += 2
-		case character == '<' || character == '>' || character == '&' || character == '\u2028' || character == '\u2029':
+		case '<', '>', '&', '\u2028', '\u2029':
 			size += 6
 		default:
 			size += utf8.RuneLen(character)
