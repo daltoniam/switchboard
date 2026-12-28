@@ -79,6 +79,14 @@ var envMapping = map[string]map[string]string{
 		"repositories": "NEXUS_REPOSITORIES",
 		"ca_cert":      "NEXUS_CA_CERT",
 	},
+	"glpi": {
+		"base_url":   "GLPI_BASE_URL",
+		"user_token": "GLPI_USER_TOKEN",
+		"app_token":  "GLPI_APP_TOKEN",
+		"profile_id": "GLPI_PROFILE_ID",
+		"entity_id":  "GLPI_ENTITY_ID",
+		"ca_cert":    "GLPI_CA_CERT",
+	},
 	"semaphoreui": {
 		"base_url":   "SEMAPHOREUI_BASE_URL",
 		"api_token":  "SEMAPHOREUI_API_TOKEN",
@@ -547,6 +555,10 @@ func defaultConfig() *mcp.Config {
 			"nexus": {
 				Enabled:     false,
 				Credentials: mcp.Credentials{"base_url": "", "username": "", "password": "", "repositories": "", "ca_cert": ""},
+			},
+			"glpi": {
+				Enabled:     false,
+				Credentials: mcp.Credentials{"base_url": "", "user_token": "", "app_token": "", "profile_id": "", "entity_id": "", "ca_cert": ""},
 			},
 			"semaphoreui": {
 				Enabled:     false,
