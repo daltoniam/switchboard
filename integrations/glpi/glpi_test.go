@@ -198,17 +198,18 @@ func TestInvalidArguments(t *testing.T) {
 }
 
 func TestResponseBoundaries(t *testing.T) {
-	for _, test := range []struct{ name, body string }{
-		{"wrong entity", strings.Replace(computerFixture, `"entities_id":7`, `"entities_id":8`, 1)},
-		{"missing entity", strings.Replace(computerFixture, `"entities_id":7,`, ``, 1)},
-		{"missing id", strings.Replace(computerFixture, `"id":3,`, ``, 1)},
-		{"invalid JSON", `<html>SECRET_SENTINEL</html>`},
-		{"oversized", `{"padding":"` + strings.Repeat("x", 2*1024*1024) + `"}`},
+	for _, test := range []struct{ name, body, message string }{
+		{"wrong entity", strings.Replace(computerFixture, `"entities_id":7`, `"entities_id":8`, 1), "identity or entity boundary mismatch"},
+		{"missing entity", strings.Replace(computerFixture, `"entities_id":7,`, ``, 1), "identity or entity boundary mismatch"},
+		{"missing id", strings.Replace(computerFixture, `"id":3,`, ``, 1), "identity or entity boundary mismatch"},
+		{"invalid JSON", `<html>SECRET_SENTINEL</html>`, "malformed JSON response"},
+		{"oversized", strings.Replace(computerFixture, "Approved Computer", strings.Repeat("x", 2*1024*1024), 1), "decoded response exceeds 2 MiB"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			adapter, _, _ := fixture(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, test.body) })
 			result := execute(t, adapter, "glpi_get_computer", map[string]any{"computer_id": 3})
 			require.True(t, result.IsError, result.Data)
+			require.Contains(t, result.Data, test.message)
 			require.NotContains(t, result.Data, "SENTINEL")
 		})
 	}

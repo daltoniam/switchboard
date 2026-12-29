@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/daltoniam/switchboard/compact"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,21 +82,30 @@ func TestRedirectAndDecompressedCap(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { leaked.Add(1); _, _ = io.WriteString(w, computerFixture) }))
 	defer target.Close()
 	for _, test := range []struct {
-		name   string
-		handle http.HandlerFunc
+		name       string
+		compressed bool
 	}{
-		{"redirect", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }},
-		{"compressed oversized", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Encoding", "gzip")
-			writer := gzip.NewWriter(w)
-			_, _ = io.WriteString(writer, `{"padding":"`+strings.Repeat("x", 2*1024*1024)+`"}`)
-			require.NoError(t, writer.Close())
-		}},
+		{"redirect", false},
+		{"compressed oversized", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			adapter, _, _ := fixture(t, nil, test.handle)
+			adapter, _, _ := fixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				if !test.compressed {
+					http.Redirect(w, r, target.URL, http.StatusFound)
+					return
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				writer := gzip.NewWriter(w)
+				body := strings.Replace(computerFixture, "Approved Computer", strings.Repeat("x", 2*1024*1024), 1)
+				_, err := io.WriteString(writer, body)
+				assert.NoError(t, err)
+				assert.NoError(t, writer.Close())
+			})
 			result := execute(t, adapter, "glpi_get_computer", map[string]any{"computer_id": 3})
 			require.True(t, result.IsError, result.Data)
+			if test.compressed {
+				require.Contains(t, result.Data, "decoded response exceeds 2 MiB")
+			}
 		})
 	}
 	require.Zero(t, leaked.Load())

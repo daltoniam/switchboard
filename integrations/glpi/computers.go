@@ -26,13 +26,14 @@ type computer struct {
 }
 
 type computerPage struct {
-	Computers       []computer `json:"computers"`
-	Offset          int        `json:"offset"`
-	ReturnedCount   int        `json:"returned_count"`
-	Total           *int       `json:"total"`
-	NextOffset      *int       `json:"next_offset"`
-	HasMore         *bool      `json:"has_more"`
-	PaginationKnown bool       `json:"pagination_known"`
+	Computers         []computer `json:"computers"`
+	Offset            int        `json:"offset"`
+	ReturnedCount     int        `json:"returned_count"`
+	Total             *int       `json:"total"`
+	NextOffset        *int       `json:"next_offset"`
+	HasMore           *bool      `json:"has_more"`
+	PaginationKnown   bool       `json:"pagination_known"`
+	PaginationLimited bool       `json:"pagination_limited"`
 }
 
 func (g *glpi) project(value *computer) error {
@@ -119,6 +120,10 @@ func listComputers(ctx context.Context, g *glpi, args map[string]any) (any, erro
 	if !page.PaginationKnown && len(values) == limit {
 		next := offset + len(values)
 		page.NextOffset = &next
+	}
+	if page.NextOffset != nil && *page.NextOffset > 10000 {
+		page.NextOffset = nil
+		page.PaginationLimited = true
 	}
 	return page, nil
 }

@@ -2,6 +2,6 @@ version: 1
 
 tools:
   glpi_list_computers:
-    spec: ['computers[].id', 'computers[].name', 'computers[].serial', 'computers[].otherserial', 'computers[].states_id', 'computers[].locations_id', 'computers[].computermodels_id', 'computers[].entities_id', 'computers[].date_mod', 'computers[].truncated', offset, returned_count, total, next_offset, has_more, pagination_known]
+    spec: ['computers[].id', 'computers[].name', 'computers[].serial', 'computers[].otherserial', 'computers[].states_id', 'computers[].locations_id', 'computers[].computermodels_id', 'computers[].entities_id', 'computers[].date_mod', 'computers[].truncated', offset, returned_count, total, next_offset, has_more, pagination_known, pagination_limited]
   glpi_get_computer:
     spec: [id, name, serial, otherserial, states_id, locations_id, computermodels_id, entities_id, date_mod, truncated]

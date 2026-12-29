@@ -27,9 +27,9 @@ func init() {
 	registerLiveSpec(liveSpec{
 		Integration: "glpi", Tier: liveContainer, Adapter: glpi.New(), Provision: liveGLPIProvision,
 		Cases: []liveCase{
-			{Tool: "glpi_list_computers", Args: map[string]any{"limit": 1}, Expect: []string{"Switchboard Live Computer", "LIVE-SERIAL", "LIVE-TAG", "next_offset", "has_more", "pagination_known"}, Absent: []string{"SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
-			{Tool: "glpi_list_computers", Args: map[string]any{"limit": 1, "offset": 1}, Expect: []string{"Second Live Computer", "pagination_known"}, Absent: []string{"SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
-			{Tool: "glpi_list_computers", Args: map[string]any{"name_search": "Switchboard Live"}, Expect: []string{"Switchboard Live Computer"}, Absent: []string{"SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
+			{Tool: "glpi_list_computers", Args: map[string]any{"limit": 1}, Expect: []string{"Switchboard Live Computer", "LIVE-SERIAL", "LIVE-TAG", `"next_offset":1`, `"has_more":true`, `"pagination_known":true`, `"returned_count":1`}, Absent: []string{"Second Live Computer", "SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
+			{Tool: "glpi_list_computers", Args: map[string]any{"limit": 1, "offset": 1}, Expect: []string{"Second Live Computer", `"has_more":false`, `"pagination_known":true`, `"returned_count":1`}, Absent: []string{"Switchboard Live Computer", "SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
+			{Tool: "glpi_list_computers", Args: map[string]any{"name_search": "Switchboard Live"}, Expect: []string{"Switchboard Live Computer"}, Absent: []string{"Second Live Computer", "SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
 			{Tool: "glpi_get_computer", Args: map[string]any{"computer_id": "${computer_id}"}, Expect: []string{"Switchboard Live Computer", "LIVE-SERIAL", "LIVE-TAG"}, Absent: []string{"SECRET_SENTINEL", "PII_SENTINEL", "OUTSIDE_ENTITY_SENTINEL"}},
 		},
 	})
