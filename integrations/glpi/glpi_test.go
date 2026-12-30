@@ -172,8 +172,29 @@ func TestComputerProjectionAndPaging(t *testing.T) {
 }
 
 func TestInvalidArguments(t *testing.T) {
-	adapter, _, _ := fixture(t, nil, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "["+computerFixture+"]")
+	var reads atomic.Int32
+	adapter, _, _ := fixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/Computer") {
+			_, _ = io.WriteString(w, "["+computerFixture+"]")
+			return
+		}
+		_, _ = io.WriteString(w, computerFixture)
+	})
+	t.Run("valid responses", func(t *testing.T) {
+		for _, tool := range []mcp.ToolName{"glpi_list_computers", "glpi_get_computer"} {
+			t.Run(string(tool), func(t *testing.T) {
+				args := map[string]any{}
+				if tool == "glpi_get_computer" {
+					args["computer_id"] = 3
+				}
+				before := reads.Load()
+				result := execute(t, adapter, tool, args)
+				require.False(t, result.IsError, result.Data)
+				require.Contains(t, result.Data, "Approved Computer")
+				require.Equal(t, before+1, reads.Load())
+			})
+		}
 	})
 	for _, test := range []struct {
 		name string
@@ -193,7 +214,12 @@ func TestInvalidArguments(t *testing.T) {
 		{"extra argument", "glpi_list_computers", map[string]any{"itemtype": "User"}},
 		{"long search", "glpi_list_computers", map[string]any{"name_search": strings.Repeat("x", 129)}},
 	} {
-		t.Run(test.name, func(t *testing.T) { require.True(t, execute(t, adapter, test.tool, test.args).IsError) })
+		t.Run(test.name, func(t *testing.T) {
+			before := reads.Load()
+			result := execute(t, adapter, test.tool, test.args)
+			require.True(t, result.IsError, result.Data)
+			require.Equal(t, before, reads.Load(), "invalid arguments must not reach the computer handler")
+		})
 	}
 }
 
