@@ -99,7 +99,7 @@ func TestConfigure(t *testing.T) {
 
 func TestAuthorizationBoundary(t *testing.T) {
 	for _, test := range []struct{ name, route, body string }{
-		{"multiple profiles", "getMyProfiles", `{"myprofiles":[{"id":9},{"id":4}]}`},
+		{"multiple profiles", "getMyProfiles", `{"myprofiles":[{"id":9,"entities":[{"id":7,"is_recursive":0}]},{"id":4,"entities":[{"id":7,"is_recursive":0}]}]}`},
 		{"wrong profile", "getMyProfiles", `{"myprofiles":[{"id":8,"entities":[{"id":7,"is_recursive":0}]}]}`},
 		{"recursive assignment", "getMyProfiles", `{"myprofiles":[{"id":9,"entities":[{"id":7,"is_recursive":1}]}]}`},
 		{"other entity", "getActiveEntities", `{"active_entity":{"id":8,"active_entity_recursive":false,"active_entities":[{"id":8}]}}`},
@@ -152,15 +152,20 @@ func TestComputerProjectionAndPaging(t *testing.T) {
 			require.False(t, result.IsError, result.Data)
 			require.Contains(t, result.Data, "Approved Computer")
 			require.NotContains(t, result.Data, "SENTINEL")
-			if test.name == "glpi_list_computers" {
-				require.Contains(t, result.Data, `"next_offset":1`)
-				require.Contains(t, result.Data, `"total":2`)
-				require.Contains(t, result.Data, `"has_more":true`)
-			}
 			fields, ok := adapter.CompactSpec(test.name)
 			require.True(t, ok)
 			var data any
 			require.NoError(t, json.Unmarshal([]byte(result.Data), &data))
+			if test.name == "glpi_list_computers" {
+				page, ok := data.(map[string]any)
+				require.True(t, ok)
+				require.Equal(t, float64(1), page["next_offset"])
+				require.Equal(t, float64(2), page["total"])
+				require.Equal(t, true, page["has_more"])
+				require.Equal(t, true, page["pagination_known"])
+				require.Equal(t, float64(0), page["offset"])
+				require.Equal(t, float64(1), page["returned_count"])
+			}
 			compacted := mcp.CompactAny(data, fields)
 			encoded, err := json.Marshal(compacted)
 			require.NoError(t, err)

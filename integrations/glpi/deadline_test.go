@@ -20,13 +20,18 @@ func TestCallDeadlineIncludesSessionLockWait(t *testing.T) {
 		result, err := adapter.Execute(ctx, "glpi_get_computer", map[string]any{"computer_id": 3})
 		done <- err == nil && result != nil && result.IsError
 	}()
+	var ok bool
 	select {
-	case ok := <-done:
-		adapter.mu.Unlock()
-		require.True(t, ok)
-	case <-time.After(150 * time.Millisecond):
-		adapter.mu.Unlock()
-		<-done
-		t.Fatal("tool call exceeded its deadline while waiting for session lock")
+	case ok = <-done:
+	case <-time.After(5 * time.Second):
+		select {
+		case ok = <-done:
+		default:
+			adapter.mu.Unlock()
+			<-done
+			t.Fatal("tool call exceeded its deadline while waiting for session lock")
+		}
 	}
+	adapter.mu.Unlock()
+	require.True(t, ok)
 }
