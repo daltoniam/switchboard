@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	mcp "github.com/daltoniam/switchboard"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,18 +24,18 @@ func fixture(t *testing.T, overrides map[string]string, handle http.HandlerFunc)
 	t.Helper()
 	var initializations atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodGet, r.Method)
-		require.Equal(t, "fixture-app", r.Header.Get("App-Token"))
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "fixture-app", r.Header.Get("App-Token"))
 		w.Header().Set("Content-Type", "application/json")
 		path := strings.TrimPrefix(r.URL.Path, "/prefix/apirest.php/")
 		if path == "initSession" {
 			initializations.Add(1)
-			require.Equal(t, "user_token fixture-user", r.Header.Get("Authorization"))
-			require.Empty(t, r.Header.Get("Session-Token"))
-			require.Equal(t, "false", r.URL.Query().Get("get_full_session"))
+			assert.Equal(t, "user_token fixture-user", r.Header.Get("Authorization"))
+			assert.Empty(t, r.Header.Get("Session-Token"))
+			assert.Equal(t, "false", r.URL.Query().Get("get_full_session"))
 		} else {
-			require.Empty(t, r.Header.Get("Authorization"))
-			require.Equal(t, "fixture-session", r.Header.Get("Session-Token"))
+			assert.Empty(t, r.Header.Get("Authorization"))
+			assert.Equal(t, "fixture-session", r.Header.Get("Session-Token"))
 		}
 		if value, ok := overrides[path]; ok {
 			_, _ = io.WriteString(w, value)
@@ -125,14 +126,14 @@ func TestAuthorizationBoundary(t *testing.T) {
 
 func TestComputerProjectionAndPaging(t *testing.T) {
 	adapter, _, initialized := fixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "false", r.URL.Query().Get("get_hateoas"))
-		require.Equal(t, "false", r.URL.Query().Get("expand_dropdowns"))
+		assert.Equal(t, "false", r.URL.Query().Get("get_hateoas"))
+		assert.Equal(t, "false", r.URL.Query().Get("expand_dropdowns"))
 		if strings.HasSuffix(r.URL.Path, "/Computer") {
-			require.Equal(t, "0-0", r.URL.Query().Get("range"))
-			require.Equal(t, "id", r.URL.Query().Get("sort"))
-			require.Equal(t, "ASC", r.URL.Query().Get("order"))
-			require.Equal(t, "false", r.URL.Query().Get("is_deleted"))
-			require.Equal(t, "A & B", r.URL.Query().Get("searchText[name]"))
+			assert.Equal(t, "0-0", r.URL.Query().Get("range"))
+			assert.Equal(t, "id", r.URL.Query().Get("sort"))
+			assert.Equal(t, "ASC", r.URL.Query().Get("order"))
+			assert.Equal(t, "false", r.URL.Query().Get("is_deleted"))
+			assert.Equal(t, "A & B", r.URL.Query().Get("searchText[name]"))
 			w.Header().Set("Content-Range", "0-0/2")
 			w.WriteHeader(http.StatusPartialContent)
 			_, _ = io.WriteString(w, "["+computerFixture+"]")
@@ -248,15 +249,22 @@ func TestResponseBoundaries(t *testing.T) {
 
 func TestConcurrentSessionAndClose(t *testing.T) {
 	adapter, creds, initialized := fixture(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, computerFixture) })
+	results := make([]struct {
+		result *mcp.ToolResult
+		err    error
+	}, 8)
 	var workers sync.WaitGroup
-	for range 8 {
+	for i := range results {
 		workers.Go(func() {
-			result, err := adapter.Execute(t.Context(), "glpi_get_computer", map[string]any{"computer_id": 3})
-			require.NoError(t, err)
-			require.False(t, result.IsError, result.Data)
+			results[i].result, results[i].err = adapter.Execute(t.Context(), "glpi_get_computer", map[string]any{"computer_id": 3})
 		})
 	}
 	workers.Wait()
+	for i, outcome := range results {
+		require.NoError(t, outcome.err, "worker %d", i)
+		require.NotNil(t, outcome.result, "worker %d", i)
+		require.False(t, outcome.result.IsError, "worker %d: %s", i, outcome.result.Data)
+	}
 	require.Equal(t, int32(1), initialized.Load())
 	require.NoError(t, adapter.Close())
 	require.NoError(t, adapter.Close())
