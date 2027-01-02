@@ -128,7 +128,7 @@ func TestComputerProjectionAndPaging(t *testing.T) {
 	adapter, _, initialized := fixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "false", r.URL.Query().Get("get_hateoas"))
 		assert.Equal(t, "false", r.URL.Query().Get("expand_dropdowns"))
-		if strings.HasSuffix(r.URL.Path, "/Computer") {
+		if r.URL.Path == "/prefix/apirest.php/Computer" {
 			assert.Equal(t, "0-0", r.URL.Query().Get("range"))
 			assert.Equal(t, "id", r.URL.Query().Get("sort"))
 			assert.Equal(t, "ASC", r.URL.Query().Get("order"))
@@ -139,6 +139,7 @@ func TestComputerProjectionAndPaging(t *testing.T) {
 			_, _ = io.WriteString(w, "["+computerFixture+"]")
 			return
 		}
+		assert.Equal(t, "/prefix/apirest.php/Computer/3", r.URL.Path)
 		_, _ = io.WriteString(w, computerFixture)
 	})
 	for _, test := range []struct {

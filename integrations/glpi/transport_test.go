@@ -21,12 +21,13 @@ func TestSessionReauthenticationIsBounded(t *testing.T) {
 		status              int
 		body                string
 		wantInitializations int32
+		wantCalls           int32
 		success             bool
 	}{
-		{"expired once", 401, `["ERROR_SESSION_TOKEN_INVALID","SECRET_SENTINEL"]`, 2, true},
-		{"expired repeatedly", 401, `["ERROR_SESSION_TOKEN_INVALID","SECRET_SENTINEL"]`, 2, false},
-		{"permission denied", 403, `["ERROR_RIGHT_MISSING","SECRET_SENTINEL"]`, 1, false},
-		{"generic unauthorized", 401, `["ERROR_GLPI_LOGIN_USER_TOKEN","SECRET_SENTINEL"]`, 1, false},
+		{"expired once", 401, `["ERROR_SESSION_TOKEN_INVALID","SECRET_SENTINEL"]`, 2, 2, true},
+		{"expired repeatedly", 401, `["ERROR_SESSION_TOKEN_INVALID","SECRET_SENTINEL"]`, 2, 2, false},
+		{"permission denied", 403, `["ERROR_RIGHT_MISSING","SECRET_SENTINEL"]`, 1, 1, false},
+		{"generic unauthorized", 401, `["ERROR_GLPI_LOGIN_USER_TOKEN","SECRET_SENTINEL"]`, 1, 1, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -42,6 +43,7 @@ func TestSessionReauthenticationIsBounded(t *testing.T) {
 			result := execute(t, adapter, "glpi_get_computer", map[string]any{"computer_id": 3})
 			require.Equal(t, !test.success, result.IsError, result.Data)
 			require.Equal(t, test.wantInitializations, initialized.Load())
+			require.Equal(t, test.wantCalls, calls.Load())
 			require.NotContains(t, result.Data, "SENTINEL")
 		})
 	}
