@@ -34,6 +34,7 @@ const brandedLogos = {
 // Snipe-IT publish their official icons only as PNG.
 const pinnedBrandedLogos = {
   gatus: `${homarrIcons}gatus.svg`,
+  glpi: `${homarrIcons}glpi.svg`,
   gong: 'https://cdn.jsdelivr.net/gh/callback-io/allogo@95790d39b66a2bdb09661ea779fc15361d58f07f/public/logos/gongio/icon.svg',
   gpeople: `${homarrIcons}google-contacts.svg`,
   grist: `${homarrIcons}grist.svg`,

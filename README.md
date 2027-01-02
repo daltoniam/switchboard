@@ -350,6 +350,12 @@ Environment variables override credential values but do not change the durable e
 | Wazuh | `username` | `WAZUH_USERNAME` (required dedicated scoped agent reader) |
 | Wazuh | `password` | `WAZUH_PASSWORD` (required reader password) |
 | Wazuh | `ca_cert` | `WAZUH_CA_CERT` (optional PEM CA certificate) |
+| [GLPI](docs/glpi.md) | `base_url` | `GLPI_BASE_URL` (required HTTPS GLPI 12.0.0 installation URL) |
+| GLPI | `user_token` | `GLPI_USER_TOKEN` (required dedicated single-entity Computer Read user token) |
+| GLPI | `app_token` | `GLPI_APP_TOKEN` (optional API client token, not a permission scope) |
+| GLPI | `profile_id` | `GLPI_PROFILE_ID` (required sole custom standard-interface profile ID) |
+| GLPI | `entity_id` | `GLPI_ENTITY_ID` (required nonrecursive entity ID; root 0 allowed) |
+| GLPI | `ca_cert` | `GLPI_CA_CERT` (optional PEM CA certificate) |
 | [Nexus Repository](docs/nexus.md) | `base_url` | `NEXUS_BASE_URL` (required HTTPS installation URL) |
 | Nexus Repository | `username` | `NEXUS_USERNAME` (required dedicated reader) |
 | Nexus Repository | `password` | `NEXUS_PASSWORD` (required Basic password or authorized Pro user-token secret) |

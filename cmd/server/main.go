@@ -53,6 +53,7 @@ import (
 	"github.com/daltoniam/switchboard/integrations/gdrive"
 	"github.com/daltoniam/switchboard/integrations/gforms"
 	"github.com/daltoniam/switchboard/integrations/github"
+	"github.com/daltoniam/switchboard/integrations/glpi"
 	"github.com/daltoniam/switchboard/integrations/gmail"
 	"github.com/daltoniam/switchboard/integrations/gmeet"
 	"github.com/daltoniam/switchboard/integrations/gong"
@@ -373,6 +374,7 @@ func runServer(stdioMode bool, port int, listenHost, grpcSocket string, discover
 		redmine.New(),
 		argoworkflows.New(),
 		semaphoreui.New(),
+		glpi.New(),
 		nexus.New(),
 		snipeit.New(),
 		wazuh.New(),

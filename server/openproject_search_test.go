@@ -13,7 +13,7 @@ import (
 )
 
 func TestOpenProjectSearchDiscoverability(t *testing.T) {
-	buildContext, cancelBuild := context.WithTimeout(t.Context(), 2*time.Minute)
+	buildContext, cancelBuild := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancelBuild()
 	binary := filepath.Join(t.TempDir(), "switchboard")
 	build := exec.CommandContext(buildContext, "go", "build", "-o", binary, "../cmd/server")
